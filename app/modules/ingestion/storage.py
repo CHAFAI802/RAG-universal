@@ -48,6 +48,20 @@ class StoredOriginal:
     content_type: str
 
 
+@dataclass(frozen=True)
+class StagedOriginal:
+    """Fichier reçu, validé et haché, encore dans le stockage temporaire."""
+
+    identity_id: uuid.UUID
+    user_id: uuid.UUID
+    ingestion_id: uuid.UUID
+    filename: str
+    staging_path: Path
+    size_bytes: int
+    checksum_sha256: str
+    content_type: str
+
+
 class TemporaryStorage:
     """Stockage temporaire des sources originales reçues.
 
@@ -109,6 +123,34 @@ class TemporaryStorage:
         filename: str,
         stream: BinaryIO,
     ) -> StoredOriginal:
+        """Réception complète en une étape, conservée pour compatibilité."""
+
+        staged = self.stage_stream(
+            identity_id=identity_id,
+            user_id=user_id,
+            ingestion_id=ingestion_id,
+            filename=filename,
+            stream=stream,
+        )
+        try:
+            return self.promote_staged_file(staged)
+        finally:
+            self.cleanup_staged_file(staged)
+
+    def stage_stream(
+        self,
+        *,
+        identity_id: uuid.UUID,
+        user_id: uuid.UUID,
+        ingestion_id: uuid.UUID,
+        filename: str,
+        stream: BinaryIO,
+    ) -> StagedOriginal:
+        """Écrit le transfert dans un fichier temporaire sans le promouvoir.
+
+        Le fichier définitif n'existe pas encore à l'issue de cette étape.
+        """
+
         filename = sanitize_filename(
             filename,
             allowed_extensions=self.allowed_extensions,
@@ -120,15 +162,8 @@ class TemporaryStorage:
         )
         self._create_private_directories(directory)
 
-        final_path = directory / filename
-        self._ensure_inside_root(final_path)
-
-        if final_path.is_symlink() or final_path.exists():
-            raise StoragePathError(
-                "Un document portant ce nom existe déjà pour cette ingestion."
-            )
-
         part_path = directory / f".{ingestion_id}.part-{uuid.uuid4().hex}"
+        self._ensure_inside_root(part_path)
 
         digest = hashlib.sha256()
         total = 0
@@ -175,21 +210,6 @@ class TemporaryStorage:
                 filename=filename,
                 content_type=content_type,
             )
-
-            try:
-                os.link(part_path, final_path, follow_symlinks=False)
-            except FileExistsError as exc:
-                raise StoragePathError(
-                    "Un document portant ce nom existe déjà pour cette ingestion."
-                ) from exc
-            try:
-                part_path.unlink()
-            except OSError:
-                logger.exception(
-                    "Completed ingestion %s left a partial hard link.",
-                    ingestion_id,
-                )
-
         except Exception:
             try:
                 part_path.unlink(missing_ok=True)
@@ -202,13 +222,78 @@ class TemporaryStorage:
                 )
             raise
 
-        return StoredOriginal(
-            relative_path=final_path.relative_to(self.root).as_posix(),
-            absolute_path=final_path,
+        return StagedOriginal(
+            identity_id=identity_id,
+            user_id=user_id,
+            ingestion_id=ingestion_id,
+            filename=filename,
+            staging_path=part_path,
             size_bytes=total,
             checksum_sha256=digest.hexdigest(),
             content_type=content_type,
         )
+
+    def promote_staged_file(self, staged: StagedOriginal) -> StoredOriginal:
+        """Crée le fichier définitif sans écraser et sans retirer le temporaire."""
+
+        directory = self.ingestion_directory(
+            identity_id=staged.identity_id,
+            user_id=staged.user_id,
+            ingestion_id=staged.ingestion_id,
+        )
+        final_path = directory / staged.filename
+        self._ensure_inside_root(final_path)
+        self._ensure_inside_root(staged.staging_path)
+
+        if staged.staging_path.parent != directory:
+            raise StoragePathError("Le fichier temporaire est hors de son ingestion.")
+
+        try:
+            metadata = staged.staging_path.lstat()
+        except FileNotFoundError as exc:
+            raise StoragePathError(
+                "Le fichier temporaire de cette ingestion est introuvable."
+            ) from exc
+
+        if not stat.S_ISREG(metadata.st_mode):
+            raise StoragePathError("Le fichier temporaire n'est pas un fichier régulier.")
+
+        if final_path.is_symlink() or final_path.exists():
+            raise StoragePathError(
+                "Un document portant ce nom existe déjà pour cette ingestion."
+            )
+
+        try:
+            os.link(
+                staged.staging_path,
+                final_path,
+                follow_symlinks=False,
+            )
+        except FileExistsError as exc:
+            raise StoragePathError(
+                "Un document portant ce nom existe déjà pour cette ingestion."
+            ) from exc
+
+        return StoredOriginal(
+            relative_path=final_path.relative_to(self.root).as_posix(),
+            absolute_path=final_path,
+            size_bytes=staged.size_bytes,
+            checksum_sha256=staged.checksum_sha256,
+            content_type=staged.content_type,
+        )
+
+    def cleanup_staged_file(self, staged: StagedOriginal) -> None:
+        """Supprime le lien temporaire, sans jamais toucher au fichier définitif."""
+
+        try:
+            staged.staging_path.unlink(missing_ok=True)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            logger.exception(
+                "Could not remove staged transfer file %s.",
+                staged.staging_path,
+            )
 
     def resolve_relative_path(self, relative_path: str) -> Path:
         if not relative_path or "\\" in relative_path:
@@ -296,6 +381,7 @@ __all__ = [
     "ContentValidationError",
     "EmptyFileError",
     "FileTooLargeError",
+    "StagedOriginal",
     "StoragePathError",
     "StoredOriginal",
     "TemporaryStorage",

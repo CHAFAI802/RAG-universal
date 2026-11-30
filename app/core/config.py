@@ -30,7 +30,7 @@ class Settings:
     )
     INGESTION_ALLOWED_EXTENSIONS: str = os.getenv(
         "INGESTION_ALLOWED_EXTENSIONS",
-        "pdf,docx,txt,csv,json,md,html,htm,xml,rtf,odt",
+        "pdf,docx,txt,csv,json,md,html,htm,xml,rtf,odt,xlsx",
     )
     INGESTION_ABANDONED_FAILED_TTL_SECONDS: int = int(
         os.getenv("INGESTION_ABANDONED_FAILED_TTL_SECONDS", str(7 * 24 * 3600))

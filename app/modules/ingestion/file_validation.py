@@ -18,6 +18,7 @@ DEFAULT_ALLOWED_EXTENSIONS = frozenset(
         "xml",
         "rtf",
         "odt",
+        "xlsx",
     }
 )
 
@@ -26,6 +27,7 @@ TEXT_EXTENSIONS = frozenset({"txt", "csv", "json", "md", "html", "htm", "xml"})
 CONTENT_TYPES_BY_EXTENSION = {
     "pdf": "application/pdf",
     "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "odt": "application/vnd.oasis.opendocument.text",
     "txt": "text/plain",
     "csv": "text/csv",
@@ -161,10 +163,10 @@ def detect_content_type(*, filename: str, head: bytes) -> str:
             raise ContentValidationError(
                 "Le contenu ne correspond pas à un fichier PDF."
             )
-    elif extension in {"docx", "odt"}:
+    elif extension in {"docx", "odt", "xlsx"}:
         if not head.startswith(b"PK\x03\x04"):
             raise ContentValidationError(
-                "Le contenu ne correspond pas à un document OOXML/ODF."
+                "Le contenu ne correspond pas à une archive de document OOXML/ODF."
             )
     elif extension == "rtf":
         if not head.lstrip().startswith(b"{\\rtf"):
@@ -231,6 +233,65 @@ def validate_saved_content(
             raise ContentValidationError(
                 "L'archive ne contient pas la structure attendue."
             )
+
+    if extension == "xlsx":
+        from openpyxl import load_workbook
+        from openpyxl.utils.exceptions import InvalidFileException
+
+        required_members = {
+            "[Content_Types].xml",
+            "_rels/.rels",
+            "xl/workbook.xml",
+            "xl/_rels/workbook.xml.rels",
+        }
+
+        try:
+            with zipfile.ZipFile(path) as archive:
+                names = set(archive.namelist())
+
+                if not required_members.issubset(names):
+                    raise ContentValidationError(
+                        "Le fichier ne contient pas la structure attendue d'un classeur Excel."
+                    )
+
+                content_types = ElementTree.fromstring(
+                    archive.read("[Content_Types].xml")
+                )
+
+                workbook_content_type_found = any(
+                    element.attrib.get("PartName") == "/xl/workbook.xml"
+                    and element.attrib.get("ContentType")
+                    == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"
+                    for element in content_types
+                )
+
+                if not workbook_content_type_found:
+                    raise ContentValidationError(
+                        "Le fichier ne possède pas le type de contenu d'un classeur Excel."
+                    )
+
+            with path.open("rb") as file_stream:
+                workbook = load_workbook(
+                    filename=file_stream,
+                    read_only=True,
+                    data_only=False,
+                )
+                workbook.close()
+
+        except ContentValidationError:
+            raise
+        except (
+            OSError,
+            zipfile.BadZipFile,
+            ElementTree.ParseError,
+            InvalidFileException,
+            ValueError,
+            KeyError,
+            TypeError,
+        ) as exc:
+            raise ContentValidationError(
+                "Le fichier Excel est malformé ou illisible."
+            ) from exc
 
     if extension == "pdf":
         with path.open("rb") as handle:

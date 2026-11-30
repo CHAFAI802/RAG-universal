@@ -124,6 +124,86 @@ def test_storage_resolver_rejects_traversal_and_symlinks(storage, tmp_path):
         storage.resolve_relative_path(link.relative_to(storage.root).as_posix())
 
 
+def test_staging_keeps_the_file_temporary_until_promotion(storage):
+    identity_id, user_id, ingestion_id = _owner_ids()
+
+    staged = storage.stage_stream(
+        identity_id=identity_id,
+        user_id=user_id,
+        ingestion_id=ingestion_id,
+        filename="source.txt",
+        stream=io.BytesIO(b"staged content"),
+    )
+
+    assert staged.staging_path.exists()
+    assert ".part-" in staged.staging_path.name
+    assert staged.checksum_sha256
+    ingestion_directory = storage.ingestion_directory(
+        identity_id=identity_id,
+        user_id=user_id,
+        ingestion_id=ingestion_id,
+    )
+    assert not (ingestion_directory / "source.txt").exists()
+
+    stored = storage.promote_staged_file(staged)
+
+    assert stored.absolute_path.read_bytes() == b"staged content"
+    assert staged.staging_path.exists()
+
+    storage.cleanup_staged_file(staged)
+
+    assert not staged.staging_path.exists()
+    assert stored.absolute_path.read_bytes() == b"staged content"
+
+
+def test_promotion_never_overwrites_an_existing_final_file(storage):
+    identity_id, user_id, ingestion_id = _owner_ids()
+    first = storage.save_stream(
+        identity_id=identity_id,
+        user_id=user_id,
+        ingestion_id=ingestion_id,
+        filename="same.txt",
+        stream=io.BytesIO(b"first"),
+    )
+    staged = storage.stage_stream(
+        identity_id=identity_id,
+        user_id=user_id,
+        ingestion_id=ingestion_id,
+        filename="same.txt",
+        stream=io.BytesIO(b"second"),
+    )
+
+    try:
+        with pytest.raises(StoragePathError):
+            storage.promote_staged_file(staged)
+    finally:
+        storage.cleanup_staged_file(staged)
+
+    assert first.absolute_path.read_bytes() == b"first"
+
+
+def test_staging_failure_leaves_no_partial_file(storage):
+    identity_id, user_id, ingestion_id = _owner_ids()
+    ingestion_directory = storage.ingestion_directory(
+        identity_id=identity_id,
+        user_id=user_id,
+        ingestion_id=ingestion_id,
+    )
+
+    with pytest.raises(ContentValidationError):
+        storage.stage_stream(
+            identity_id=identity_id,
+            user_id=user_id,
+            ingestion_id=ingestion_id,
+            filename="bad.json",
+            stream=io.BytesIO(b"{bad"),
+        )
+
+    assert not ingestion_directory.exists() or not any(
+        path.is_file() for path in ingestion_directory.iterdir()
+    )
+
+
 def test_cleanup_removes_only_stale_partial_transfers(storage):
     identity_id, user_id, ingestion_id = _owner_ids()
     stored = storage.save_stream(

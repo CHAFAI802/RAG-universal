@@ -11,6 +11,7 @@ from sqlalchemy import (
     Index,
     String,
     Text,
+    UniqueConstraint,
     func,
 )
 from sqlalchemy import Uuid
@@ -53,11 +54,14 @@ class Ingestion(Base):
             "user_id",
             "created_at",
         ),
-        Index(
-            "ix_ingestions_owner_checksum",
+        # Un même propriétaire ne peut ingérer qu'une fois un contenu donné.
+        # PostgreSQL autorise plusieurs NULL : les lignes PENDING sans
+        # checksum restent donc valides.
+        UniqueConstraint(
             "identity_id",
             "user_id",
             "checksum_sha256",
+            name="uq_ingestions_owner_checksum",
         ),
     )
 
