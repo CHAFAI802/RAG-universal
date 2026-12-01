@@ -592,7 +592,12 @@ class IngestionService:
             authenticated_user=authenticated_user,
         )
         source_path = self.get_source_path(ingestion=ingestion)
-        document = ExtractionManager().extract(source_path)
+        # L'identité documentaire est attribuée à l'ingestion ; elle est
+        # transmise à l'extraction puis conservée par la préparation.
+        document = ExtractionManager().extract(
+            source_path,
+            document_id=str(ingestion.ingestion_id),
+        )
         return PreparationManager().prepare(
             document,
             document.source_format or "",

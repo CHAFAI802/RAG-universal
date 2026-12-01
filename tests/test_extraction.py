@@ -306,6 +306,22 @@ def test_stored_originals_extract_and_pass_through_preparation(
     assert stored.absolute_path.suffix.lstrip(".") in DEFAULT_ALLOWED_EXTENSIONS
 
 
+def test_document_identity_is_transmitted_then_preserved_by_preparation(tmp_path):
+    path = tmp_path / "identity.txt"
+    path.write_bytes(b"\xef\xbb\xbfTitle  \r\n\r\nBody 5 mg")
+    document_id = str(uuid4())
+
+    document = ExtractionManager().extract(path, document_id=document_id)
+
+    assert document.document_id == document_id
+    result = PreparationManager().prepare(document, document.source_format or "")
+    assert result.original_document.document_id == document_id
+    assert result.cleaned_document.document_id == document_id
+    assert result.normalized_document.document_id == document_id
+    assert result.prepared_text != result.original_extracted_content
+    assert result.validation.valid
+
+
 def test_pdf_extractor_keeps_page_boundaries_and_page_count(tmp_path):
     path = tmp_path / "two-pages.pdf"
     path.write_bytes(_pdf_bytes(("First page", "Second page")))

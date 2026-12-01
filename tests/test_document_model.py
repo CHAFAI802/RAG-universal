@@ -1,5 +1,6 @@
 import pytest
 
+from app.modules.preparation.document_analyzer import DocumentAnalyzer
 from app.modules.preparation.document_model import (
     DocumentElement,
     DocumentRepresentation,
@@ -101,6 +102,27 @@ class TestDocumentElementResourceAndFidelity:
         assert element.resource.identifier == "obj-1"
 
 
+class TestDocumentRepresentationIdentity:
+    def test_default_identity_is_absent(self):
+        assert DocumentRepresentation(text="hello").document_id is None
+
+    def test_empty_identity_rejected(self):
+        with pytest.raises(
+            ValueError,
+            match="L'identité documentaire ne peut pas être vide",
+        ):
+            DocumentRepresentation(text="hello", document_id="  ")
+
+    def test_with_text_preserves_identity(self):
+        doc = DocumentRepresentation(text="old", document_id="doc-1")
+        assert doc.with_text("new").document_id == "doc-1"
+
+    def test_analyzer_reconstruction_preserves_identity(self):
+        doc = DocumentRepresentation(text="hello", document_id="doc-1")
+        analyzed = DocumentAnalyzer().analyze(doc).document
+        assert analyzed.document_id == "doc-1"
+
+
 class TestDocumentRepresentationResources:
     def test_default_resources_is_empty_tuple(self):
         doc = DocumentRepresentation(text="hello", elements=())
@@ -173,6 +195,7 @@ class TestUpdateDocumentAfterTransformationPreservesResourceAndFidelity:
         )
         doc = DocumentRepresentation(
             text="[image img-1]",
+            document_id="doc-1",
             elements=(element,),
             resources=(r,),
         )
@@ -190,6 +213,7 @@ class TestUpdateDocumentAfterTransformationPreservesResourceAndFidelity:
         )
         new_doc = update_document_after_transformation(doc, transformation, "[image img-1 resized]")
         assert new_doc.text == "[image img-1 resized]"
+        assert new_doc.document_id == "doc-1"
         assert new_doc.resources == (r,)
         updated = new_doc.elements[0]
         assert updated.resource is r

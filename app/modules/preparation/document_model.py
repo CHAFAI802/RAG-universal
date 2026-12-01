@@ -126,6 +126,10 @@ class DocumentElement:
 @dataclass(frozen=True)
 class DocumentRepresentation:
     text: str
+    # Identité logique du document, distincte de la provenance et des
+    # métadonnées techniques de traitement. Elle reste inchangée lorsque
+    # seul le contenu préparé évolue.
+    document_id: str | None = None
     elements: tuple[DocumentElement, ...] = ()
     provenance: Provenance = Provenance()
     source_format: str | None = None
@@ -139,6 +143,8 @@ class DocumentRepresentation:
     def __post_init__(self) -> None:
         if not isinstance(self.text, str):
             raise TypeError("Le document doit contenir du texte.")
+        if self.document_id is not None and not self.document_id.strip():
+            raise ValueError("L'identité documentaire ne peut pas être vide.")
         if self.source_length is not None and self.source_length < 0:
             raise ValueError("La longueur source ne peut pas être négative.")
         ids = [element.element_id for element in self.elements]
@@ -172,6 +178,7 @@ class DocumentRepresentation:
     ) -> "DocumentRepresentation":
         return DocumentRepresentation(
             text=text,
+            document_id=self.document_id,
             elements=self.elements if elements is None else elements,
             provenance=self.provenance,
             source_format=self.source_format,

@@ -300,6 +300,7 @@ class DocumentAnalyzer:
 
                 document = replace(
                     document,
+                    document_id=content.document_id,
                     elements=reconstructed_elements,
                     source_length=content.source_length,
                     provenance=content.provenance,

@@ -172,6 +172,35 @@ def test_manager_keeps_docx_cell_boundaries_and_enriched_structure():
     assert result.validation.structures_preserved
 
 
+def test_manager_preserves_document_identity_through_all_stages():
+    source = "Title \r\n\r\nDate: 2026-11-24, dose 5 mg"
+    original = DocumentRepresentation(text=source, document_id="doc-1")
+
+    result = PreparationManager().prepare(original, "txt")
+
+    assert result.original_document.document_id == "doc-1"
+    assert result.cleaned_document.document_id == "doc-1"
+    assert result.normalized_document.document_id == "doc-1"
+    assert result.prepared_analysis.document.document_id == "doc-1"
+    assert result.prepared_text != source
+
+
+def test_manager_keeps_distinct_documents_distinct():
+    manager = PreparationManager()
+    first = manager.prepare(
+        DocumentRepresentation(text="Same content", document_id="doc-1"),
+        "txt",
+    )
+    second = manager.prepare(
+        DocumentRepresentation(text="Same content", document_id="doc-2"),
+        "txt",
+    )
+
+    assert first.normalized_document.text == second.normalized_document.text
+    assert first.normalized_document.document_id == "doc-1"
+    assert second.normalized_document.document_id == "doc-2"
+
+
 def test_manager_rejects_empty_or_unreadable_final_content():
     with pytest.raises(PreparationRejectedError) as unreadable:
         PreparationManager().prepare("bad\ufffd", "txt")

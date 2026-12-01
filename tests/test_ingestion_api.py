@@ -299,6 +299,7 @@ def test_user_receives_and_retrieves_own_original(
     prepared = preparation_results[0]
     assert prepared.original_extracted_content == "original text"
     assert prepared.prepared_text == "original text"
+    assert prepared.normalized_document.document_id == ingestion_id
     assert prepared.validation.valid
 
 

@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 from typing import Iterable
 
@@ -52,7 +53,18 @@ class ExtractionManager:
     def supported_extensions(self) -> frozenset[str]:
         return frozenset(self._extractors)
 
-    def extract(self, source: str | Path) -> DocumentRepresentation:
+    def extract(
+        self,
+        source: str | Path,
+        *,
+        document_id: str | None = None,
+    ) -> DocumentRepresentation:
+        """Extrait une source et lui associe l'identité documentaire fournie.
+
+        L'identité provient de l'ingestion, qui la détient déjà ; l'extraction
+        ne fait que la transmettre à la représentation extraite.
+        """
+
         path = Path(source)
         extension = path.suffix.lower().lstrip(".")
         extractor = self._extractors.get(extension)
@@ -75,6 +87,16 @@ class ExtractionManager:
             raise MalformedDocumentError(
                 "L'extracteur a retourné un format source incohérent."
             )
+        if document_id is not None:
+            if (
+                document.document_id is not None
+                and document.document_id != document_id
+            ):
+                raise MalformedDocumentError(
+                    "L'identité du document extrait ne correspond pas à "
+                    "l'identité attendue."
+                )
+            document = replace(document, document_id=document_id)
         return document
 
 
