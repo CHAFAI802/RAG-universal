@@ -6,11 +6,11 @@
 | Document de référence | `docs/07_CHUNKING_ET_EMBEDDINGS.md` |
 | Identifiant | 07A |
 | Version | 0.3 |
-| Statut | DRAFT — consolidation transversale des sections approuvées |
+| Statut | VALIDATED |
 | Périmètre | Phase 1 — Structure-aware Chunking exclusivement |
 | Module cible | `app/modules/chunking/` |
 
-> **État documentaire :** les sections 1 à 15 et les corrections transversales ont été approuvées au cours de la revue de conception. Cette version 0.3 intègre les précisions issues de la revue finale. Elle reste `DRAFT` jusqu'à validation formelle. Son installation dans `docs/` ne vaut pas validation ; `docs/STATUS.md` ne doit être synchronisé qu'après cette validation.
+> **État documentaire :** les sections 1 à 15 et les corrections transversales ont été approuvées au cours de la revue de conception. Cette version 0.3 intègre les précisions issues de la revue finale et a été formellement validée après revue transversale. Son statut est enregistré dans `docs/STATUS.md`.
 
 ---
 
@@ -225,27 +225,30 @@ Une unité structurelle représente une portion cohérente du document identifi�
 
 Chaque unité conserve au minimum :
 
-- type d'unité et indication de contenu résiduel éventuel (déduite de `kind=residual`) ;
+- type d'unité et indication de contenu résiduel éventuel (`kind=residual`) ;
 - plage normalisée `start` / `end` lorsqu'elle est connue ;
-- identifiants des éléments documentaires associés ;
-- parent structurel et chemin de contexte ;
+- identifiants des éléments documentaires associés (`element_ids`) ;
+- unité structurelle parente et unités enfants ;
+- ancêtres explicites et chemin de contexte des titres ;
 - ordre documentaire ;
-- provenance, reconnaissance, confiance, incertitude et fidélité disponibles ;
-- ressources associées ;
-- état indivisible ou groupe indivisible ;
-- diagnostics éventuels.
+- identifiants des ressources associées (`resource_ids`) ;
+- état indivisible (`atomic`) ou identifiant de groupe indivisible.
+
+Les métadonnées documentaires — notamment provenance, reconnaissance, confiance, incertitude, preuves et fidélité — ne sont pas recopiées dans `StructuralUnit`. Elles restent portées par les `DocumentElement` d'origine et sont accessibles par leurs `element_ids`. Les références de ressources sont conservées par leurs identifiants ; les objets `ResourceReference` restent dans la représentation documentaire.
+
+Les diagnostics éventuellement produits pendant la construction des unités sont portés par `StructuralUnitBuildResult.diagnostics`, et non par chaque `StructuralUnit`.
 
 Le texte n'est jamais réécrit. Pour une unité textuelle localisée, son contenu est toujours la tranche exacte du texte normalisé.
 
 ### 4.3 Titres et paragraphes
 
-Un titre est une unité textuelle et un repère de contexte. Il est conservé une seule fois dans le contenu du premier chunk de sa section ; les chunks suivants référencent ce contexte en métadonnées sans répéter le texte du titre. Il est lié à la première unité de contenu par un groupe d'attachement indivisible, y compris si ce groupe dépasse la taille cible.
+Un titre est une unité textuelle et un repère de contexte. Il est conservé une seule fois dans le contenu du premier chunk de sa section ; les chunks suivants référencent ce contexte en métadonnées sans répéter le texte du titre. Il est lié à sa première unité de contenu éligible, déterminée conformément aux règles de la section 5.3, par un groupe d'attachement indivisible, y compris si ce groupe dépasse la taille cible.
 
 Chaque paragraphe est une unité indivisible. Deux paragraphes adjacents restent distincts à cette étape ; leur regroupement est décidé par l'assembleur.
 
 ### 4.4 Listes
 
-La structure `LIST → LIST_ITEM → sous-liste éventuelle` est conservée. Les marqueurs textuels présents dans la source normalisée sont préservés. Un groupe indivisible de liste comprend un élément parent et tous ses descendants de sous-liste qui en dépendent. Pour une légende associée à une image ou à une ressource non textuelle, la légende et la référence de ressource forment un groupe associé. Pour une légende associée à un tableau segmentable, la légende est attachée à la première ligne du tableau (ou au premier contenu tabulaire) ; les chunks suivants peuvent contenir d'autres lignes et conservent la référence au tableau sans répéter le texte de la légende. Une liste ou un parent conteneur ne reproduit pas le texte des descendants. Les éléments sans positions conservent leur référence, sans contenu reconstruit artificiellement.
+La structure `LIST → LIST_ITEM → sous-liste éventuelle` est conservée. Les marqueurs textuels présents dans la source normalisée sont préservés. Un groupe indivisible de liste comprend un élément parent et tous ses descendants de sous-liste qui en dépendent. Une liste ou un parent conteneur ne reproduit pas le texte des descendants. Les éléments sans positions conservent leur référence, sans contenu reconstruit artificiellement.
 
 ### 4.5 Tableaux
 
@@ -255,13 +258,21 @@ La structure `TABLE → ROW → CELL` est conservée, y compris les tableaux imb
 
 Une légende est une unité indépendante, sauf association explicite et vérifiable avec un tableau ou une ressource. La proximité textuelle seule ne prouve pas une association.
 
+Pour une légende associée à une image ou à une ressource non textuelle, la légende et la référence de ressource forment un groupe associé.
+
+Pour une légende associée à un tableau segmentable, la légende est attachée à la première ligne du tableau (ou au premier contenu tabulaire). Les chunks suivants peuvent contenir d'autres lignes et conservent la référence au tableau sans répéter le texte de la légende.
+
 Une image sans portion textuelle ne génère pas de chunk textuel artificiel. Sa `ResourceReference` et son association explicite peuvent être conservées dans les références du chunk concerné. Aucune OCR, reconnaissance visuelle, ouverture de ressource ou génération de description n'est effectuée.
 
 ### 4.7 Conteneurs et texte résiduel
 
 Les conteneurs organisent les descendants et ne dupliquent pas leur texte. Le moteur identifie cependant toute portion de texte du conteneur qui n'est pas représentée par ses descendants exploitables.
 
-Tout texte significatif du document normalisé non couvert par une unité textuelle identifiée est conservé sous forme d'unité résiduelle. Les unités résiduelles sont déterminées par le complément des plages fiables dans le texte normalisé ; aucune recherche de chaîne, même si elle ne trouve qu'une occurrence, ne sert à inventer les positions d'un élément sans bornes. Une unité résiduelle ne reçoit pas de type sémantique inventé. Un élément structurel vide (`start == end`) est conservé comme référence structurelle, mais ne forme pas à lui seul une unité textuelle ni un chunk.
+Tout texte significatif du document normalisé non couvert par une unité textuelle identifiée est conservé sous forme d'unité résiduelle. Les unités résiduelles sont déterminées par le complément des plages fiables dans le texte normalisé ; aucune recherche de chaîne, même si elle ne trouve qu'une occurrence, ne sert à inventer les positions d'un élément sans bornes.
+
+Chaque plage complémentaire continue est classifiée selon son contenu : si elle contient au moins un caractère pour lequel `str.isspace()` retourne `False`, elle constitue une unité résiduelle. Les espaces, tabulations et retours à la ligne inclus dans cette même plage restent associés à l'unité résiduelle. Si tous ses caractères satisfont `str.isspace()`, elle constitue uniquement une plage de séparateurs : elle ne crée aucune unité résiduelle et est traitée conformément à la section 6.7.
+
+Une unité résiduelle ne reçoit pas de type sémantique inventé. Un élément structurel vide (`start == end`) est conservé comme référence structurelle, mais ne forme pas à lui seul une unité textuelle ni un chunk.
 
 Si la représentation ne contient aucun élément, le texte intégral non blanc est représenté comme une unité résiduelle unique, sans classification sémantique. Un texte vide ou composé uniquement de caractères blancs est rejeté en entrée.
 
@@ -285,17 +296,34 @@ Une frontière candidate est une position entre deux unités structurelles compa
 
 ### 5.2 Catégories
 
-**Frontières majeures :** changement entre sections indépendantes, début d'une nouvelle section principale ou séparation de blocs documentaires indépendants.
+**Frontières majeures (`section`) :** avant chaque unité `HEADING`, quel que soit son niveau (`level` connu ou absent), ainsi qu'entre blocs explicitement identifiés comme sections indépendantes. Ces frontières sont obligatoires (`mandatory`).
 
-**Frontières internes :** entre paragraphes, entre groupes d'éléments frères complets, entre lignes complètes de tableau et entre unités indépendantes d'une même section.
+**Frontières internes :** entre paragraphes, entre groupes d'éléments frères complets, entre lignes complètes de tableau et entre unités indépendantes d'une même section. Elles sont permises (`permitted`), sauf règle structurelle plus forte ou appartenance à un groupe indivisible.
 
-**Frontières complémentaires :** sauts de page, transitions de type, limites d'unités résiduelles et séparations sans relation structurelle explicite.
+**Frontières complémentaires :** sauts de page, transitions de type, limites d'unités résiduelles et séparations sans relation structurelle explicite. Elles sont permises (`permitted`), sauf règle structurelle plus forte.
 
 ### 5.3 Sections et titres
 
-Deux sections indépendantes ne sont pas fusionnées uniquement pour remplir un chunk. Chaque `HEADING` ouvre un contexte de section et impose normalement une frontière obligatoire avant lui. Exception : s'il constitue la première unité de contenu de la section introduite par le titre précédent, il est rattaché à ce titre dans le même groupe d'attachement indivisible. Le titre appartient au premier chunk de sa section, lorsqu'un contenu associé existe. Il n'est pas répété dans les chunks suivants ; son contexte reste disponible sous forme de métadonnée.
+Deux sections indépendantes ne sont pas fusionnées uniquement pour remplir un chunk. Chaque `HEADING` ouvre un nouveau contexte de section et impose une frontière de type `section`, de disposition `mandatory`, avant lui, quel que soit son niveau (`level` connu ou absent). Cette obligation s'applique dès qu'une unité textuelle précède le titre ; aucune frontière externe n'est créée avant la première unité textuelle du document. Le rattachement du titre à sa première unité de contenu concerne le contenu qui le suit et ne supprime jamais la frontière obligatoire qui précède ce titre. Le titre appartient au premier chunk de sa section, lorsqu'un contenu associé existe. Il n'est pas répété dans les chunks suivants ; son contexte reste disponible sous forme de métadonnée.
 
-Un titre isolé est conservé. Aucun titre ne peut être ajouté artificiellement à un chunk éloigné. Le titre et la première unité de contenu de sa section (paragraphe, groupe de liste, tableau, contenu résiduel ou première sous-section lorsqu'elle est le premier contenu réel) forment un groupe d'attachement indivisible pour l'assemblage : ils doivent appartenir au même premier chunk. Si ce groupe dépasse `max_characters`, il reste intact et le dépassement est signalé.
+Un titre isolé est conservé. Aucun titre ne peut être ajouté artificiellement à un chunk éloigné.
+
+Pour chaque `HEADING`, le groupe d'attachement comprend le titre et la première unité textuelle non titrée qui le suit dans l'ordre documentaire, à condition qu'elle appartienne à son contexte de section et précède le prochain `HEADING`. Les unités conteneurs `list_group` et `table_group`, qui organisent leurs descendants sans porter leur contenu textuel, ne constituent pas des unités textuelles candidates, même lorsqu'elles possèdent des bornes structurelles englobantes. Ces bornes ne remplacent pas les unités textuelles enfants. Tout contenu propre du conteneur non représenté par ses descendants est traité comme une unité résiduelle conformément à la section 4.7. Les références purement structurelles dépourvues de contenu textuel ne sont pas non plus prises en compte pour déterminer cette première unité. Le moteur n'ignore jamais une unité textuelle afin d'en chercher une autre éligible : si la première unité textuelle n'appartient pas aux types éligibles détaillés ci-dessous, notamment si elle est de type `caption` ou `other_text`, le titre reste isolé et aucun rattachement automatique à une unité ultérieure n'est effectué.
+
+L'unité attachée est indivisible selon son type :
+
+- paragraphe : le paragraphe complet ;
+- liste : le premier `list_item_group` complet, comprenant son élément parent et ses descendants de sous-liste dépendants ;
+- tableau : la première `table_row` complète, comprenant toutes ses cellules ;
+- contenu résiduel : la première unité résiduelle complète.
+
+Les conteneurs `list_group` et `table_group` ne sont jamais rendus indivisibles dans leur ensemble par le rattachement du titre. La segmentation ultérieure des autres groupes de liste et lignes de tableau reste possible conformément à leurs règles respectives.
+
+Les unités `caption` et `other_text` ne sont pas éligibles au rattachement automatique du titre. Elles restent soumises à leurs règles d'indivisibilité et à leurs associations explicites.
+
+Si un autre `HEADING` apparaît avant toute unité de contenu textuelle non titrée, le titre précédent reste isolé. Le nouveau titre ouvre son propre groupe d'attachement avec son premier contenu.
+
+Le titre et l'unité attachée partagent le même `indivisible_group_id`. Le groupe doit rester contigu et être assemblé en une seule opération. Si sa taille dépasse `max_characters`, il reste intact et le dépassement est signalé.
 
 ### 5.4 Paragraphes
 
@@ -303,7 +331,7 @@ Un paragraphe est indivisible en Phase 1. Une frontière peut exister avant ou a
 
 ### 5.5 Listes
 
-Une frontière est autorisée entre groupes d'éléments frères complets. Un élément parent reste lié à sa sous-liste indivisible. Le titre de section reste lié à sa première unité de contenu par le groupe d'attachement défini à la section 5. Une frontière ne peut pas détacher une sous-liste de son parent dans la Phase 1. Les marqueurs et séparateurs du texte normalisé sont préservés.
+Une frontière est autorisée entre groupes d'éléments frères complets. Un élément parent reste lié à sa sous-liste indivisible. Le titre de section reste lié à sa première unité de contenu éligible, conformément au groupe d'attachement défini à la section 5.3. Une frontière ne peut pas détacher une sous-liste de son parent dans la Phase 1. Les marqueurs et séparateurs du texte normalisé sont préservés.
 
 ### 5.6 Tableaux
 
@@ -341,23 +369,35 @@ Chaque chunk correspond à une seule plage continue `[start, end)` du texte norm
 
 ### 6.3 Règle d'assemblage déterministe
 
-L'algorithme suit un parcours glouton de gauche à droite. L'assembleur traite toujours une unité atomique ou un groupe indivisible complet comme une seule opération d'ajout ; il ne décide jamais de l'ajout membre par membre d'un même groupe :
+L'algorithme suit un parcours glouton de gauche à droite. Les contraintes structurelles déterminent d'abord les séparations autorisées. La limite `max_characters` intervient ensuite uniquement pour décider de fermer un chunk à une frontière où la séparation est permise.
+
+L'assembleur traite toujours une unité atomique ou un groupe indivisible complet comme une seule opération d'ajout. Il ne décide jamais de l'ajout membre par membre d'un même groupe.
+
+L'ordre des opérations est normatif :
 
 1. Parcourir les unités textuelles dans l'ordre documentaire et constituer les groupes indivisibles contigus à partir de `indivisible_group_id`. Une unité atomique sans groupe constitue un groupe d'une seule unité.
-2. Vérifier la cohérence et la compatibilité structurelles du groupe avec le chunk courant.
-3. Appliquer la disposition de la frontière située avant le groupe.
-4. Mesurer la plage textuelle complète du groupe, séparateurs internes compris, avec `len(document.text[group_start:group_end])`.
-5. Si la frontière est `mandatory` et le chunk courant non vide, fermer le chunk courant avant le groupe.
-6. Si le groupe dépasse à lui seul `max_characters`, fermer préalablement tout chunk courant non vide, placer le groupe complet dans un chunk dédié et émettre `OVERSIZED_INDIVISIBLE_UNIT`. Aucun membre du groupe ne peut être réparti entre plusieurs chunks.
-7. Si le groupe tient seul dans `max_characters`, mais que son ajout au chunk courant dépasserait cette limite, fermer le chunk courant avant le groupe ; traiter ensuite le groupe comme le début du chunk suivant, sans diagnostic de dépassement.
-8. Si la frontière est `forbidden`, les unités concernées doivent appartenir au même groupe indivisible contigu ; leur ajout est donc atomique au sens de l'assemblage. Une frontière `forbidden` sans groupe indivisible correspondant est une anomalie structurelle bloquante.
-9. Si la frontière est `permitted`, le groupe peut rejoindre le chunk courant uniquement si la plage candidate complète reste dans la limite. Sinon, fermer le chunk courant avant le groupe.
-10. Une unité ou un groupe qui tient seul dans la limite est ajouté intégralement, y compris lorsque le chunk courant est vide. Ne jamais produire de chunk vide.
-11. Ne jamais sauter un groupe pour en ajouter un autre plus tard et ne jamais réordonner les unités pour améliorer le remplissage.
+
+2. Vérifier la cohérence structurelle des groupes : les membres d'un même groupe doivent être contigus, chaque unité atomique doit être conservée intégralement et aucune frontière `mandatory` ne peut être traversée par un groupe indivisible.
+
+3. Vérifier les frontières entre groupes consécutifs. Une frontière `mandatory` impose la fermeture du chunk courant avant le groupe suivant. Une frontière `forbidden` exige que les unités concernées appartiennent au même groupe indivisible contigu ; une frontière `forbidden` entre deux groupes distincts constitue une anomalie structurelle bloquante. Une frontière `permitted` autorise une séparation si l'assemblage le nécessite.
+
+4. Traiter chaque groupe indivisible comme une opération complète. Mesurer sa plage textuelle, séparateurs internes compris, avec `len(document.text[group_start:group_end])`.
+
+5. Si le groupe dépasse à lui seul `max_characters`, fermer préalablement tout chunk courant non vide, placer le groupe complet dans un chunk dédié et émettre `OVERSIZED_INDIVISIBLE_UNIT`. Aucun membre du groupe ne peut être réparti entre plusieurs chunks.
+
+6. Si le groupe tient seul dans `max_characters`, mais que son ajout au chunk courant dépasserait cette limite, fermer le chunk courant avant le groupe uniquement si la frontière correspondante est `permitted`. Le groupe devient alors le début du chunk suivant, sans diagnostic de dépassement.
+
+7. Si la frontière est `mandatory`, le chunk précédent doit déjà être fermé avant l'ajout du groupe, indépendamment de la limite de taille. Si la frontière est `forbidden`, les unités concernées doivent déjà avoir été réunies dans le même groupe indivisible ; aucune fermeture ne peut être effectuée à cet endroit.
+
+8. Ajouter le groupe intégralement au chunk courant lorsqu'il respecte les contraintes structurelles et la limite de taille. Un groupe dépassant seul la limite est traité selon l'exception définie à l'étape 5.
+
+9. Ne jamais produire de chunk vide, sauter un groupe ou réordonner les unités pour améliorer le remplissage.
+
+Une contradiction entre une frontière `mandatory` et l'appartenance à un même groupe indivisible est bloquante. L'assembleur ne choisit jamais silencieusement l'une des deux règles.
 
 Les séparateurs situés entre les membres d'un même groupe indivisible sont inclus dans la mesure du groupe. Les séparateurs précédant le premier membre et suivant le dernier membre sont attribués selon la règle de la section 6.7 ; ils ne doivent pas entraîner artificiellement le diagnostic `OVERSIZED_INDIVISIBLE_UNIT` pour un groupe qui tient seul dans la limite.
 
-Deux sections indépendantes ne sont jamais fusionnées. Une section volumineuse peut produire plusieurs chunks qui conservent leur contexte hiérarchique.
+La limite `max_characters` ne peut jamais justifier la séparation d'un groupe indivisible ni la fusion de sections séparées par une frontière obligatoire. Deux sections indépendantes ne sont jamais fusionnées. Une section volumineuse peut produire plusieurs chunks qui conservent leur contexte hiérarchique.
 
 ### 6.4 Titres
 
@@ -375,7 +415,11 @@ Les ressources explicitement associées sont référencées sans charger leur bi
 
 ### 6.7 Attribution des séparateurs
 
-Les espaces, tabulations, retours à la ligne et autres séparateurs du texte normalisé appartiennent au contenu à couvrir. L'attribution est déterministe : les séparateurs entre deux unités sont attribués au chunk qui précède la frontière ; les caractères précédant la première unité vont au premier chunk ; les caractères finaux vont au dernier chunk. Aucun chunk constitué uniquement de séparateurs n'est créé lorsqu'une attribution à un chunk voisin est possible.
+Les espaces, tabulations, retours à la ligne et autres séparateurs du texte normalisé appartiennent au contenu à couvrir. Les plages complémentaires composées exclusivement de caractères pour lesquels `str.isspace()` retourne `True` sont classifiées comme séparateurs et représentées par des `ChunkContentSpan` avec `origin=separator`. Elles ne constituent ni une unité résiduelle ni une `StructuralUnit`.
+
+L'attribution est déterministe : les séparateurs entre deux unités sont attribués au chunk qui précède la frontière ; les caractères précédant la première unité vont au premier chunk ; les caractères finaux vont au dernier chunk. Les séparateurs déjà inclus dans une plage résiduelle contenant du texte non blanc conservent l'origine `residual` de cette plage. Les caractères attribuables à un `DocumentElement` conservent l'origine `document_element`.
+
+Aucun chunk constitué uniquement de séparateurs n'est créé lorsqu'une attribution à un chunk voisin est possible.
 
 ### 6.8 Plages et ordre
 
@@ -485,16 +529,25 @@ Chaque chunk possède une séquence ordonnée de `ChunkContentSpan` qui explique
 |---|---|---|
 | `start` | `int` | Position absolue dans le texte normalisé. |
 | `end` | `int` | Position finale exclusive, `start < end`. |
-| `origin` | `ContentSpanOrigin` | `document_element` ou `residual`. |
-| `element_id` | `str \| None` | Obligatoire si `origin=document_element`, absent si `residual`. |
+| `origin` | `ContentSpanOrigin` | `document_element`, `residual` ou `separator`. |
+| `element_id` | `str \| None` | Obligatoire si `origin=document_element`, absent si `residual` ou `separator`. |
 
 Les spans, ordonnés par position, partitionnent exactement `[chunk.start, chunk.end)` : le premier commence à `chunk.start`, chaque span suivant commence à la fin du précédent, et le dernier finit à `chunk.end`. Aucun vide, chevauchement ou trou n'est permis. Tout span `document_element` doit référencer un `element_id` présent dans `represented_elements`. Tout élément référencé par un span de contenu doit apparaître une seule fois dans `represented_elements` ; une ressource sans texte relève de `context_elements`.
 
-Un caractère attribuable de manière fiable à un élément textuel est représenté par un span `document_element` référençant cet élément. Les séparateurs ou portions sans élément d'origine déterminable sont représentés par un span `residual`. Les plages conteneur/descendant ne sont jamais comptées deux fois : le span textuel est attribué à l'unité textuelle la plus précise qui le représente sans duplication.
+Un caractère attribuable de manière fiable à un élément textuel est représenté par un span `document_element` référençant cet élément.
+
+Une plage complémentaire continue non couverte par les éléments documentaires est classifiée selon la règle suivante :
+
+- `residual` : la plage contient au moins un caractère pour lequel `str.isspace()` retourne `False`. Tous les caractères de cette plage, y compris ses espaces internes, conservent cette origine.
+- `separator` : tous les caractères de la plage satisfont `str.isspace()`. La plage est composée exclusivement de séparateurs et ne correspond à aucune unité résiduelle.
+
+Les valeurs `document_element`, `residual` et `separator` sont mutuellement exclusives. `separator` ne correspond jamais à une `StructuralUnit` : il identifie uniquement l'origine d'une portion de texte dans un `ChunkContentSpan`.
+
+Les plages conteneur/descendant ne sont jamais comptées deux fois : le span textuel est attribué à l'unité textuelle la plus précise qui le représente sans duplication.
 
 ### 8.4 `ChunkElementReference` et contexte
 
-Chaque référence contient les champs d'origine disponibles : `element_id`, `element_type`, `order`, `start`, `end`, `source_start`, `source_end`, `parent_id`, `child_ids`, `provenance`, `evidence`, `recognition`, `confidence`, `uncertain`, `resource` et `fidelity`.
+Chaque référence contient les champs d'origine disponibles : `element_id`, `element_type`, `order`, `start`, `end`, `source_start`, `source_end`, `level`, `parent_id`, `child_ids`, `provenance`, `evidence`, `recognition`, `confidence`, `uncertain`, `resource` et `fidelity`. Le champ `level` est de type `int | None` et conserve la valeur originale lorsqu'elle est disponible ; un niveau absent reste `None` et n'est jamais recalculé ni inféré.
 
 Elle contient également :
 
@@ -581,7 +634,7 @@ Les modèles publics sont immuables ; les collections sont des tuples. Une nouve
 
 ### 9.1 Sources de provenance
 
-La provenance générale provient de `DocumentRepresentation.provenance`. La provenance propre à chaque élément reste dans sa référence `ChunkElementReference`. Les ressources déclarées restent dans `ChunkSet.resources` et les références associées restent sur leurs éléments. Ces provenances ne sont jamais fusionnées en une valeur impossible à attribuer.
+La provenance générale provient de `DocumentRepresentation.provenance`. La provenance et les autres métadonnées propres à chaque élément restent portées par le `DocumentElement` d'origine et sont accessibles, sans duplication dans `StructuralUnit`, au moyen de ses `element_ids`. Lorsqu'un élément est représenté ou fourni comme contexte d'un chunk, sa `ChunkElementReference` conserve les métadonnées documentaires disponibles, notamment son niveau hiérarchique (`level`), sa provenance, ses preuves, sa reconnaissance, sa confiance, son incertitude, ses ressources et sa fidélité. Les ressources déclarées restent dans `ChunkSet.resources` et les références associées restent sur leurs éléments. La chaîne de traçabilité `DocumentElement → StructuralUnit.element_ids → ChunkElementReference` doit permettre de retrouver les éléments sources d'un chunk et leurs informations de provenance. Aucune étape ne doit rompre cette correspondance ni fusionner des provenances distinctes.
 
 ### 9.2 Positions normalisées et positions source
 
@@ -607,7 +660,11 @@ Le ChunkSet conserve stratégie, version de stratégie, version de schéma, conf
 
 ### 9.7 Reproductibilité
 
-À entrée documentaire, stratégie, versions et configuration identiques, les résultats de segmentation doivent être identiques pour le nombre et l'ordre des chunks, contenus, positions, `content_spans`, références représentées, références contextuelles, diagnostics et mesures. Les UUID et `created_at` peuvent différer, car ils identifient l'exécution et non la décision algorithmique.
+À entrée documentaire, stratégie, versions et configuration identiques, les résultats de segmentation doivent être identiques pour le nombre et l'ordre des chunks, contenus, positions, `content_spans`, références représentées, références contextuelles et mesures.
+
+Les diagnostics doivent être identiques pour leurs champs fonctionnels : `code`, `severity`, `phase`, `message`, `element_ids`, `start`, `end` et `details`. Leur rattachement aux chunks est comparé par la séquence des `ordinal` correspondants dans le `ChunkSet`, et non par les valeurs de `chunk_ids`, car les UUID identifient une exécution et peuvent différer.
+
+Les UUID du `ChunkSet` et des chunks ainsi que `created_at` peuvent différer sans affecter la reproductibilité.
 
 ### 9.8 Absence d'invention
 
@@ -640,6 +697,21 @@ Champs obligatoires :
 `DiagnosticSeverity` utilise exactement les valeurs `info`, `warning`, `error`. `ChunkingPhase` utilise exactement les valeurs `input_validation`, `configuration_validation`, `hierarchy_reconstruction`, `structural_unit_construction`, `boundary_detection`, `chunk_assembly`, `chunk_validation`.
 
 Les diagnostics sont immuables, déterministes et ne contiennent pas le document complet.
+
+Le champ `chunk_ids` est toujours obligatoire et contient un tuple, qui peut être vide (`()`). Aucun UUID provisoire n'est créé.
+
+Les diagnostics produits avant l'attribution des UUID définitifs, notamment pendant les phases `input_validation`, `configuration_validation`, `hierarchy_reconstruction`, `structural_unit_construction`, `boundary_detection` et `chunk_assembly`, utilisent `chunk_ids=()`.
+
+Après la génération des UUID définitifs, le manager rattache les diagnostics aux chunks concernés lorsque cette correspondance peut être établie de manière fiable :
+
+- à partir de `start` et `end`, en identifiant les plages de chunks concernées ;
+- à partir de `element_ids`, en vérifiant les références représentées ou contextuelles des chunks.
+
+Lorsqu'un diagnostic possède à la fois des positions et des identifiants d'éléments, les correspondances doivent rester cohérentes. Aucun rattachement approximatif n'est autorisé. Un diagnostic peut être associé à plusieurs chunks. Les `chunk_ids` obtenus sont uniques et ordonnés selon l'ordre croissant des `ordinal` des chunks correspondants dans le `ChunkSet` final. Leur ordre ne dépend jamais de la valeur textuelle des UUID ni de leur ordre de génération.
+
+Si aucun chunk ne peut être associé de manière fiable, `chunk_ids` reste vide. Le manager ne modifie jamais un diagnostic immuable : il produit une version finalisée du diagnostic avec les UUID définitifs lorsqu'un rattachement est possible.
+
+Cette finalisation intervient après l'attribution des UUID des chunks et avant la construction du `ChunkSetCandidate`.
 
 ### 10.3 Entrée et configuration
 
@@ -769,13 +841,13 @@ Les tests attendus sont sous `tests/test_chunking_*.py`. Aucun fichier suppléme
 
 ### 11.2 Modèles
 
-`models/chunk.py` : `Chunk`, `ChunkCandidate`, `ChunkElementReference`, `ChunkContentSpan`, `ContentSpanOrigin`, `ContextRole`.
+`models/chunk.py` : `Chunk`, `ChunkCandidate`, `ChunkElementReference`, `ChunkContentSpan`, `ContentSpanOrigin`, `ContextRole`. `ContentSpanOrigin` utilise exactement `document_element`, `residual` et `separator`. `ContextRole` utilise exactement `explicit_ancestor`, `heading_context`, `structural_container`, `associated_resource`.
 
-`models/chunk_set.py` : `ChunkSet`, `ChunkSetCandidate`, `CoveragePolicy`.
+`models/chunk_set.py` : `ChunkSet`, `ChunkSetCandidate`, `CoveragePolicy`. `CoveragePolicy` utilise exactement `disjoint` et `declared_overlap`.
 
 `models/configuration.py` : `ChunkingConfiguration` avec `max_characters` obligatoire ; `measurement_unit` est une valeur fixe exposée comme constante/propriété `unicode_code_points`, pas un choix d'appelant.
 
-`models/diagnostics.py` : `DiagnosticSeverity`, `ChunkingPhase`, `ChunkingDiagnostic`, `ChunkSetValidationReport`. `DiagnosticSeverity` vaut `info`, `warning`, `error` ; `ChunkingPhase` utilise les sept phases énumérées à la section 10.2. `ContentSpanOrigin` utilise `document_element` et `residual`. `ContextRole` utilise `explicit_ancestor`, `heading_context`, `structural_container`, `associated_resource`. `CoveragePolicy` utilise `disjoint` et `declared_overlap`.
+`models/diagnostics.py` : `DiagnosticSeverity`, `ChunkingPhase`, `ChunkingDiagnostic`, `ChunkSetValidationReport`. `DiagnosticSeverity` vaut `info`, `warning`, `error` ; `ChunkingPhase` utilise exactement les sept phases énumérées à la section 10.2.
 
 `models/structure.py` : modèles internes `DocumentStructure`, `StructuralUnit`, `StructuralUnitKind`, `BoundaryCandidate`, `BoundaryKind`, `BoundaryDisposition` et résultats intermédiaires des composants.
 
@@ -1005,13 +1077,13 @@ Chaque élément d'entrée apparaît une seule fois dans `ordered_element_ids`. 
 - `atomic: bool` — indique si l'unité ne peut jamais être subdivisée en Phase 1 ;
 - `resource_ids: tuple[str, ...]` ;
 
-`StructuralUnitKind` contient exactement : `heading`, `paragraph`, `list_group`, `list_item_group`, `table_group`, `table_row`, `caption`, `associated_group`, `resource_reference`, `page_break`, `other_text`, `residual`. Une unité résiduelle a obligatoirement `kind=residual` et aucun `element_id` source ; une unité issue d'éléments possède au moins un `element_id`. Les unités issues d'éléments ont `origin=document_element` au niveau de leurs spans de contenu ; les résidus ont `origin=residual`. L'origine est portée par `ChunkContentSpan`, pas par `StructuralUnit`, qui peut regrouper des origines textuelles différentes. Les identifiants internes sont déterministes : `element:<element_id>` pour une unité atomique issue d'un seul élément, `group:<kind>:<anchor_element_id>` pour un groupe structurel, et `residual:<start>:<end>` pour une unité résiduelle. Ces identifiants ne sont jamais exposés comme `chunk_id`.
+`StructuralUnitKind` contient exactement : `heading`, `paragraph`, `list_group`, `list_item_group`, `table_group`, `table_row`, `caption`, `associated_group`, `resource_reference`, `page_break`, `other_text`, `residual`. Une unité résiduelle a obligatoirement `kind=residual` et aucun `element_id` source ; une unité issue d'éléments possède au moins un `element_id`. Les unités issues d'éléments ont `origin=document_element` au niveau de leurs spans de contenu ; les unités résiduelles ont `origin=residual`. Les plages complémentaires composées exclusivement de séparateurs ont `origin=separator` au niveau des `ChunkContentSpan` et ne constituent pas des `StructuralUnit`. L'origine est portée par `ChunkContentSpan`, pas par `StructuralUnit`, qui peut regrouper des origines textuelles différentes. Les identifiants internes sont déterministes : `element:<element_id>` pour une unité atomique issue d'un seul élément, `group:<kind>:<anchor_element_id>` pour un groupe structurel, et `residual:<start>:<end>` pour une unité résiduelle. Ces identifiants ne sont jamais exposés comme `chunk_id`.
 
 La correspondance `atomic` / `indivisible_group_id` est normative :
 
 | `StructuralUnitKind` | `atomic` | Règle |
 |---|---:|---|
-| `heading` | `true` | Le titre ne peut pas être coupé ; il partage le `indivisible_group_id` de sa première unité de contenu lorsqu'il est rattaché à celle-ci. |
+| `heading` | `true` | Le titre ne peut pas être coupé. Lorsqu'il est rattaché à une unité éligible conformément à la section 5.3, il partage avec elle le `indivisible_group_id`. Le rattachement porte exclusivement sur la première unité textuelle non titrée qui suit le titre ; si cette unité est `caption` ou `other_text`, le titre reste isolé. Les références purement structurelles sans plage textuelle n'interrompent pas cette recherche. Pour une liste, la première unité attachée est le premier `list_item_group` complet ; pour un tableau segmentable, c'est la première `table_row` complète. Les conteneurs `list_group` et `table_group` ne deviennent pas indivisibles du seul fait de ce rattachement. |
 | `paragraph` | `true` | Le paragraphe complet est une unité indivisible. |
 | `list_group` | `false` | Conteneur structurel ; il ne crée pas une copie du texte de ses éléments. |
 | `list_item_group` | `true` | L'élément parent et ses descendants de sous-liste forment un groupe indivisible ; si plusieurs unités internes les représentent, elles partagent le même `indivisible_group_id` et restent contiguës. |
@@ -1026,7 +1098,7 @@ La correspondance `atomic` / `indivisible_group_id` est normative :
 
 `atomic=true` interdit de diviser une unité. `indivisible_group_id` relie plusieurs unités atomiques qui doivent être ajoutées ensemble. Les membres textuels d'un groupe indivisible doivent être contigus dans l'ordre documentaire ; un identifiant réutilisé sur des unités textuelles non contiguës est une erreur structurelle bloquante. Une référence uniquement métadonnée, sans plage textuelle, peut être rattachée au même groupe pour préserver l'association, mais elle n'entre ni dans la séquence des frontières textuelles, ni dans le contrôle de contiguïté textuelle, ni dans la mesure de sa plage. Les conteneurs `list_group` et `table_group` ne sont pas atomiques : leurs unités enfants conservent les règles propres à leurs groupes et frontières.
 
-Les informations de provenance, reconnaissance, confiance et fidélité ne sont pas agrégées avec perte : elles sont conservées dans les `DocumentElement` référencés et copiées dans les références de sortie concernées.
+Le champ de niveau hiérarchique (`level`), ainsi que les métadonnées de provenance, de reconnaissance, de confiance, d'incertitude, de preuve et de fidélité, ne sont pas recopiés dans `StructuralUnit` : ils restent conservés dans les `DocumentElement` référencés par `element_ids`. Lorsqu'un élément source est représenté ou utilisé comme contexte d'un chunk, les métadonnées documentaires disponibles sont conservées dans la `ChunkElementReference` correspondante, conformément à la définition de la section 8.4. La correspondance entre l'élément source, l'unité structurelle et la référence de sortie doit rester vérifiable de bout en bout. Les références ne doivent ni fusionner des provenances distinctes ni perdre l'identifiant de l'élément d'origine.
 
 **`StructuralUnitBuildResult`** contient exactement `units: tuple[StructuralUnit, ...]` et `diagnostics: tuple[ChunkingDiagnostic, ...]`.
 
@@ -1047,7 +1119,7 @@ Le détecteur produit exactement une `BoundaryCandidate` pour chaque paire d'uni
 
 La position de frontière est le début (`start`) de l'unité droite. Tout séparateur compris entre la fin de l'unité gauche et ce début appartient donc à la plage située à gauche, conformément à la section 6.7. Une position absente, incohérente ou située hors du texte provoque `BOUNDARY_POSITION_INVALID`.
 
-Les frontières de section indépendante sont `mandatory`. Les frontières entre paragraphes, groupes frères de listes, lignes de tableaux et unités indépendantes sont `permitted`. Les frontières à l'intérieur d'un groupe indivisible (parent/sous-liste, titre/première unité de sa section, légende et première ligne d'un tableau associé, légende et ressource non textuelle associée) sont `forbidden` et doivent relier deux unités consécutives portant le même `indivisible_group_id`. Les sauts de page et transitions de type sont `permitted`, sauf si une autre règle structurelle plus forte s'applique.
+Les frontières de section sont `mandatory` avant chaque unité de type `heading`, indépendamment de son niveau (`level` connu ou absent), ainsi qu'entre blocs explicitement identifiés comme sections indépendantes. Aucune frontière n'est créée avant la première unité textuelle du document, puisqu'elle n'a pas d'unité précédente. Les frontières entre paragraphes, groupes frères de listes, lignes de tableaux et unités indépendantes sont `permitted`. Les frontières à l'intérieur d'un groupe indivisible (parent/sous-liste, titre/première unité textuelle éligible attachée conformément à la section 5.3, légende et première ligne d'un tableau associé, légende et ressource non textuelle associée) sont `forbidden` et doivent relier deux unités consécutives portant le même `indivisible_group_id`. Un groupe indivisible ne peut jamais neutraliser une frontière `mandatory` précédant un `heading`. Les sauts de page et transitions de type sont `permitted`, sauf si une autre règle structurelle plus forte s'applique.
 
 Les priorités sont fixes : `section=1` (majeure), `paragraph/list_group/table_row/associated_group=2` (interne), `page_break/type_transition/residual_transition/adjacency=3` (complémentaire). Plus le nombre est petit, plus la frontière est prioritaire. Si plusieurs règles donnent des dispositions contradictoires à la même frontière, le builder signale `UNRESOLVED_STRUCTURE_CONFLICT` au lieu de choisir. Si les dispositions sont identiques, elles sont fusionnées en une seule frontière en retenant la règle de plus haute priorité (valeur `priority` la plus petite), puis le `kind` et le `reason_code` dans l’ordre lexicographique pour départager une égalité ; les `element_ids` associés sont dédupliqués et ordonnés de manière stable. Les frontières sont triées par `position`, puis `priority`, puis `reason_code`. Une frontière entre deux unités successives référence leurs deux `unit_id`; les bornes externes du document ne sont pas des frontières candidates entre unités.
 
@@ -1065,6 +1137,8 @@ Les priorités sont fixes : `section=1` (majeure), `paragraph/list_group/table_r
 - `context_elements: tuple[ChunkElementReference, ...]`.
 
 Il ne contient ni `chunk_id`, ni `chunk_set_id`, ni `ordinal`, ni UUID final. Ceux-ci sont attribués exclusivement par le manager après segmentation.
+
+Les diagnostics contenus dans les résultats intermédiaires des composants peuvent avoir `chunk_ids=()`, car les UUID définitifs n'existent pas encore. Après attribution des UUID, le manager effectue le rattachement défini en section 10.2 et place les diagnostics finalisés dans le `ChunkSetCandidate`. Les diagnostics sans correspondance fiable conservent un tuple `chunk_ids` vide.
 
 **`ChunkAssemblyResult`** contient exactement `candidates: tuple[ChunkCandidate, ...]` et `diagnostics: tuple[ChunkingDiagnostic, ...]`.
 
@@ -1161,21 +1235,21 @@ H. Répétitions du même texte à plusieurs positions.
 
 ### 13.3 Tests des modèles et de l'entrée
 
-Tester UUID, types, immutabilité, ordinals, intervalles `[start,end)`, `character_count`, `content_spans`, références, configuration, ChunkSet, rapport et dates avec fuseau. Tester aussi les entrées incorrectes, texte blanc, mauvais encodage UTF-8, identifiants répétés, offsets incorrects, correspondance contenu/positions, ressources non déclarées et configuration invalide.
+Tester UUID, types, immutabilité, ordinals, intervalles `[start,end)`, `character_count`, `content_spans`, références (y compris la conservation de `level` lorsqu'il est disponible dans les références représentées et contextuelles), configuration, ChunkSet, rapport et dates avec fuseau. Tester aussi les entrées incorrectes, texte blanc, mauvais encodage UTF-8, identifiants répétés, offsets incorrects, correspondance contenu/positions, ressources non déclarées et configuration invalide.
 
 Les tests doivent inclure le comportement particulier de `LIST` et `TABLE`, dont le contenu ne se compare pas systématiquement à une tranche de texte.
 
 ### 13.4 Tests de hiérarchie
 
-Tester relations cohérentes, racines virtuelles, parents/enfants manquants, relations unilatérales et contradictoires, plusieurs parents, références répétées, cycles, chevauchements de frères, titres de niveaux successifs, sauts de niveau, titres sans niveau, reconnaissance heuristique, ordres dupliqués et positions absentes.
+Tester relations cohérentes, racines virtuelles, parents/enfants manquants, relations unilatérales et contradictoires, plusieurs parents, références répétées, cycles, chevauchements de frères, titres de niveaux successifs, sauts de niveau, titres sans niveau, conservation du niveau original dans les références représentées et contextuelles, sans recalcul ni inférence lorsqu'il est absent, reconnaissance heuristique, ordres dupliqués et positions absentes.
 
 ### 13.5 Tests des unités structurelles
 
-Tester titres, paragraphes, listes imbriquées, tableaux et lignes, cellules vides, tableaux imbriqués fournis, légendes, ressources, `OTHER`, `IMAGE`, `PAGE_BREAK`, portions propres des conteneurs et résidus avant, entre et après les éléments. Vérifier que chaque portion est conservée exactement une fois, avec `ChunkContentSpan` exact.
+Tester titres, paragraphes, listes imbriquées, tableaux et lignes, cellules vides, tableaux imbriqués fournis, légendes, ressources, `OTHER`, `IMAGE`, `PAGE_BREAK`, portions propres des conteneurs et résidus avant, entre et après les éléments. Tester les plages complémentaires contenant du texte non blanc, avec conservation de leurs espaces internes, ainsi que les plages composées uniquement de caractères blancs, qui ne doivent produire aucune unité résiduelle. Vérifier que chaque portion est conservée exactement une fois, avec `ChunkContentSpan` exact et une origine correctement classifiée.
 
 ### 13.6 Tests de frontières et d'assemblage
 
-Tester frontières entre sections, paragraphes, groupes de listes, lignes de tableaux et groupes associés ; présence d'exactement une frontière résolue pour chaque paire d'unités textuelles consécutives ; absence de frontière manquante ou dupliquée ; position de frontière égale au début de l'unité droite ; attribution au chunk gauche des séparateurs compris entre deux unités ; erreur bloquante sur frontière `forbidden` sans groupe indivisible cohérent ; interdiction de couper une unité ou un groupe indivisible ; association du titre au premier chunk ; contexte non répété ; ordre de gauche à droite ; fermeture avant le groupe qui ne tient pas ; absence de saut d'unité ; absence de fusion de sections indépendantes.
+Tester frontières entre sections, paragraphes, groupes de listes, lignes de tableaux et groupes associés ; présence d'exactement une frontière résolue pour chaque paire d'unités textuelles consécutives ; absence de frontière manquante ou dupliquée ; position de frontière égale au début de l'unité droite ; attribution au chunk gauche des séparateurs compris entre deux unités ; attribution des séparateurs précédant la première unité au premier chunk et des séparateurs finaux au dernier chunk ; classification de leurs spans avec `origin=separator` lorsqu'ils ne sont pas inclus dans une plage `document_element` ou `residual` ; distinction entre séparateurs et résidus ; erreur bloquante sur frontière `forbidden` sans groupe indivisible cohérent ; interdiction de couper une unité ou un groupe indivisible ; association du titre à la première unité textuelle éligible ; titre isolé lorsque la première unité textuelle est `caption` ou `other_text`, sans saut vers une unité ultérieure ; vérification que les conteneurs `list_group` et `table_group`, même lorsqu'ils possèdent des bornes structurelles englobantes sans contenu textuel propre, ainsi que les références purement structurelles dépourvues de contenu textuel, n'interrompent pas la recherche ; contexte non répété ; ordre de gauche à droite ; fermeture avant le groupe qui ne tient pas ; absence de saut d'unité ; absence de fusion de sections indépendantes.
 
 ### 13.7 Tests de taille
 
@@ -1187,7 +1261,7 @@ Vérifier le SHA-256 textuel exact, le format canonique `document-representation
 
 ### 13.9 Tests du validateur et du manager
 
-Tester couverture exacte, absence de duplication/overlap, spans complets, ordre, IDs, ownership, références, contexte, ressources, empreintes, configuration, politique `disjoint`, rapport. Tester le parcours du manager, l'ordre des composants, finalisation des UUID et ordinals, diagnostics transmis, exception en cas d'échec et absence de retour partiel.
+Tester couverture exacte, absence de duplication/overlap, spans complets, ordre, IDs, ownership, références, contexte, ressources, empreintes, configuration, politique `disjoint`, rapport. Tester le parcours du manager, l'ordre des composants, finalisation des UUID et ordinals, diagnostics transmis, exception en cas d'échec et absence de retour partiel. Vérifier que les diagnostics intermédiaires utilisent `chunk_ids=()` avant la finalisation, que le manager rattache les UUID définitifs uniquement aux chunks concernés lorsque la correspondance est fiable, que plusieurs chunks peuvent être associés à un même diagnostic, que les `chunk_ids` finaux sont uniques et ordonnés selon les `ordinal` croissants des chunks correspondants dans le `ChunkSet` final et qu'un diagnostic sans correspondance fiable conserve un tuple vide.
 
 ### 13.10 Tests de stratégie et d'architecture
 
@@ -1207,7 +1281,11 @@ Chunking reçoit toujours uniquement `normalized_document`. Tester au minimum TX
 
 ### 13.13 Reproductibilité
 
-À représentation, configuration et versions identiques, comparer nombre, ordre, contenus, positions, spans, références, diagnostics et mesures. Les UUID et dates peuvent différer.
+À représentation, configuration et versions identiques, comparer le nombre et l'ordre des chunks, leurs contenus, positions, `content_spans`, références représentées, références contextuelles et mesures.
+
+Comparer les diagnostics sur leurs champs fonctionnels : `code`, `severity`, `phase`, `message`, `element_ids`, `start`, `end` et `details`. Pour leur rattachement, convertir les `chunk_ids` de chaque diagnostic en `ordinal` des chunks correspondants dans le `ChunkSet` de chaque exécution, puis comparer ces séquences d'ordinals. Vérifier également que les `chunk_ids` sont ordonnés selon les ordinals croissants.
+
+Les UUID et les dates de création peuvent différer entre les exécutions sans constituer une différence de reproductibilité.
 
 ### 13.14 Non-régression
 
