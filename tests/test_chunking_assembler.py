@@ -19,6 +19,17 @@ from app.modules.preparation.document_model import (
 )
 
 
+import pytest
+
+from app.modules.chunking.exceptions import SegmentationIntegrityError
+from app.modules.chunking.models.structure import (
+    BoundaryCandidate,
+    BoundaryDisposition,
+    BoundaryKind,
+    StructuralUnit,
+    StructuralUnitKind,
+)
+
 def document(text: str, *elements: DocumentElement) -> DocumentRepresentation:
     return DocumentRepresentation(
         text=text,
@@ -236,6 +247,55 @@ class TestSizeAndGroups:
         assert len(result.diagnostics) == 1
         assert result.diagnostics[0].code == "OVERSIZED_INDIVISIBLE_UNIT"
 
+    def test_oversized_heading_group_after_previous_unit_stays_intact(self):
+        text = "AAA\n\n# H\n\nB"
+
+        previous = element(
+            "p0",
+            DocumentElementType.PARAGRAPH,
+            "AAA",
+            start=0,
+            end=3,
+            order=0,
+        )
+        heading = element(
+            "h1",
+            DocumentElementType.HEADING,
+            "# H",
+            start=5,
+            end=8,
+            order=1,
+            level=1,
+        )
+        paragraph = element(
+            "p1",
+            DocumentElementType.PARAGRAPH,
+            "B",
+            start=10,
+            end=11,
+            order=2,
+        )
+
+        result = assemble(
+            document(text, previous, heading, paragraph),
+            5,
+        )
+
+        assert [candidate.content for candidate in result.candidates] == [
+            "AAA\n\n",
+            "# H\n\nB",
+        ]
+
+        assert len(result.diagnostics) == 1
+        diagnostic = result.diagnostics[0]
+        assert diagnostic.code == "OVERSIZED_INDIVISIBLE_UNIT"
+        assert diagnostic.severity is DiagnosticSeverity.WARNING
+
+        details = dict(diagnostic.details)
+        assert details["measured_characters"] == 6
+        assert details["max_characters"] == 5
+        assert details["excess_characters"] == 1
+
     def test_table_rows_are_never_split(self):
         text = "a\tb\nc\td"
         table = element(
@@ -363,4 +423,354 @@ class TestReferencesAndContext:
         assert all(
             reference.element_id != "img1"
             for reference in candidate.represented_elements
+        )
+
+
+def table_document(rows) -> DocumentRepresentation:
+    """Construit un TABLE → ROW → CELL à partir de lignes de contenus de cellules."""
+
+    pieces: list[str] = []
+    cell_specs: list[tuple[str, str, int, int, str, int]] = []
+    row_specs: list[tuple[str, int, int, tuple[str, ...]]] = []
+    cursor = 0
+    for row_index, cells in enumerate(rows):
+        if row_index:
+            pieces.append("\n")
+            cursor += 1
+        row_start = cursor
+        row_id = f"r{row_index}"
+        cell_ids: list[str] = []
+        for cell_index, content in enumerate(cells):
+            if cell_index:
+                pieces.append("\t")
+                cursor += 1
+            cell_id = f"r{row_index}c{cell_index}"
+            start = cursor
+            pieces.append(content)
+            cursor += len(content)
+            cell_specs.append(
+                (cell_id, content, start, cursor, row_id, cell_index)
+            )
+            cell_ids.append(cell_id)
+        row_specs.append((row_id, row_start, cursor, tuple(cell_ids)))
+
+    text = "".join(pieces)
+    elements = [
+        DocumentElement(
+            element_id="t1",
+            element_type=DocumentElementType.TABLE,
+            content="",
+            order=0,
+            start=0,
+            end=len(text),
+            child_ids=tuple(row[0] for row in row_specs),
+        )
+    ]
+    for row_index, (row_id, start, end, cell_ids) in enumerate(row_specs):
+        elements.append(
+            DocumentElement(
+                element_id=row_id,
+                element_type=DocumentElementType.ROW,
+                content=text[start:end],
+                order=row_index + 1,
+                start=start,
+                end=end,
+                parent_id="t1",
+                child_ids=cell_ids,
+            )
+        )
+    for cell_id, content, start, end, row_id, cell_index in cell_specs:
+        elements.append(
+            DocumentElement(
+                element_id=cell_id,
+                element_type=DocumentElementType.CELL,
+                content=content,
+                order=cell_index,
+                start=start,
+                end=end,
+                parent_id=row_id,
+            )
+        )
+    return document(text, *elements)
+
+
+def cells_of(document_: DocumentRepresentation) -> list[DocumentElement]:
+    return [
+        element
+        for element in document_.elements
+        if element.element_type is DocumentElementType.CELL
+    ]
+
+
+def assert_table_preserved(document_: DocumentRepresentation, candidate) -> None:
+    by_id = {element.element_id: element for element in document_.elements}
+    references = {
+        reference.element_id: reference
+        for reference in (
+            *candidate.represented_elements,
+            *candidate.context_elements,
+        )
+    }
+    assert len(references) == (
+        len(candidate.represented_elements) + len(candidate.context_elements)
+    ), "un élément ne peut pas être à la fois représenté et contextuel"
+    assert candidate.content == document_.text[candidate.start : candidate.end]
+
+    expected = cells_of(document_)
+    for element in expected:
+        assert element.element_id in references
+    for element in document_.elements:
+        if element.element_type in {
+            DocumentElementType.TABLE,
+            DocumentElementType.ROW,
+        }:
+            assert element.element_id in references
+
+    empty_ids = {
+        element.element_id
+        for element in expected
+        if element.start is not None
+        and element.end is not None
+        and element.start == element.end
+    }
+    context_ids = {
+        reference.element_id for reference in candidate.context_elements
+    }
+    assert empty_ids <= context_ids
+    assert all(
+        reference.context_roles
+        for reference in candidate.context_elements
+    )
+
+    cursor = candidate.start
+    for span in candidate.content_spans:
+        assert span.start == cursor
+        assert span.end > span.start, "aucun span de longueur nulle"
+        if span.origin is ContentSpanOrigin.DOCUMENT_ELEMENT:
+            assert span.element_id not in empty_ids
+        cursor = span.end
+    assert cursor == candidate.end
+
+    for reference in references.values():
+        element = by_id[reference.element_id]
+        assert (
+            reference.start,
+            reference.end,
+            reference.order,
+            reference.parent_id,
+            reference.child_ids,
+        ) == (
+            element.start,
+            element.end,
+            element.order,
+            element.parent_id,
+            element.child_ids,
+        )
+
+    ordered_cells = sorted(
+        (references[element.element_id] for element in expected),
+        key=lambda reference: (reference.start, reference.order),
+    )
+    assert [
+        reference.element_id for reference in ordered_cells
+    ] == [element.element_id for element in expected]
+
+
+class TestEmptyTableCells:
+    def test_textual_cells_only(self):
+        document_ = table_document([["a", "b"], ["c", "d"]])
+        result = assemble(document_, 1000)
+        assert len(result.candidates) == 1
+        assert_table_preserved(document_, result.candidates[0])
+
+    def test_one_empty_cell_between_textual_cells(self):
+        document_ = table_document([["a", "", "c"]])
+        result = assemble(document_, 1000)
+        assert len(result.candidates) == 1
+        assert_table_preserved(document_, result.candidates[0])
+        assert {
+            reference.element_id
+            for reference in result.candidates[0].context_elements
+        } >= {"r0c1"}
+
+    def test_consecutive_empty_cells(self):
+        document_ = table_document([["a", "", "", "d"]])
+        result = assemble(document_, 1000)
+        assert len(result.candidates) == 1
+        assert_table_preserved(document_, result.candidates[0])
+        assert {
+            reference.element_id
+            for reference in result.candidates[0].context_elements
+        } >= {"r0c1", "r0c2"}
+
+    def test_empty_cells_at_row_edges(self):
+        document_ = table_document([["", "a"], ["b", ""]])
+        result = assemble(document_, 1000)
+        assert len(result.candidates) == 1
+        assert_table_preserved(document_, result.candidates[0])
+        assert {
+            reference.element_id
+            for reference in result.candidates[0].context_elements
+        } >= {"r0c0", "r1c1"}
+
+    def test_multiple_rows_with_empty_cells(self):
+        document_ = table_document([["a", "", "c"], ["", "d", ""]])
+        result = assemble(document_, 1000)
+        assert len(result.candidates) == 1
+        assert_table_preserved(document_, result.candidates[0])
+
+    def test_nested_table_keeps_empty_cell(self):
+        text = "a\tx\t\ty"
+        elements = (
+            element(
+                "t1",
+                DocumentElementType.TABLE,
+                "",
+                start=0,
+                end=6,
+                child_ids=("r1",),
+            ),
+            element(
+                "r1",
+                DocumentElementType.ROW,
+                text,
+                start=0,
+                end=6,
+                order=1,
+                parent_id="t1",
+                child_ids=("c1", "c2"),
+            ),
+            element(
+                "c1",
+                DocumentElementType.CELL,
+                "a",
+                start=0,
+                end=1,
+                parent_id="r1",
+            ),
+            element(
+                "c2",
+                DocumentElementType.CELL,
+                "x\t\ty",
+                start=2,
+                end=6,
+                parent_id="r1",
+                child_ids=("t2",),
+            ),
+            element(
+                "t2",
+                DocumentElementType.TABLE,
+                "",
+                start=2,
+                end=6,
+                parent_id="c2",
+                child_ids=("r2",),
+            ),
+            element(
+                "r2",
+                DocumentElementType.ROW,
+                "x\t\ty",
+                start=2,
+                end=6,
+                order=1,
+                parent_id="t2",
+                child_ids=("n1", "n2", "n3"),
+            ),
+            element(
+                "n1",
+                DocumentElementType.CELL,
+                "x",
+                start=2,
+                end=3,
+                parent_id="r2",
+            ),
+            element(
+                "n2",
+                DocumentElementType.CELL,
+                "",
+                start=4,
+                end=4,
+                parent_id="r2",
+            ),
+            element(
+                "n3",
+                DocumentElementType.CELL,
+                "y",
+                start=5,
+                end=6,
+                parent_id="r2",
+            ),
+        )
+        document_ = document(text, *elements)
+        result = assemble(document_, 1000)
+        assert len(result.candidates) == 1
+        candidate = result.candidates[0]
+        assert_table_preserved(document_, candidate)
+        assert "n2" in {
+            reference.element_id for reference in candidate.context_elements
+        }
+
+
+class TestPermittedBoundaries:
+    def _prepare(self):
+        text = "AAA\n\nBBBBB"
+
+        units = [
+            StructuralUnit(
+                unit_id="unit-1",
+                kind=StructuralUnitKind.PARAGRAPH,
+                start=0,
+                end=3,
+                order=0,
+            ),
+            StructuralUnit(
+                unit_id="unit-2",
+                kind=StructuralUnitKind.PARAGRAPH,
+                start=5,
+                end=10,
+                order=1,
+            ),
+        ]
+
+        assembler = ChunkAssembler()
+        assembler._text = text
+        assembler._configuration = ChunkingConfiguration(
+            max_characters=6
+        )
+
+        groups = assembler._groups(units)
+
+        boundary = BoundaryCandidate(
+            position=5,
+            left_unit_id="unit-1",
+            right_unit_id="unit-2",
+            kind=BoundaryKind.ADJACENCY,
+            disposition=BoundaryDisposition.FORBIDDEN,
+            priority=3,
+            reason_code="test_boundary",
+        )
+
+        return assembler, groups, boundary
+
+    def test_size_limit_rejects_forbidden_boundary(self):
+        assembler, groups, boundary = self._prepare()
+
+        with pytest.raises(SegmentationIntegrityError) as exc_info:
+            assembler._chunk_starts(
+                groups,
+                {("unit-1", "unit-2"): boundary},
+            )
+
+        assert exc_info.value.diagnostics[0].code == (
+            "STRUCTURAL_BOUNDARY_VIOLATION"
+        )
+
+    def test_size_limit_rejects_missing_boundary(self):
+        assembler, groups, _ = self._prepare()
+
+        with pytest.raises(SegmentationIntegrityError) as exc_info:
+            assembler._chunk_starts(groups, {})
+
+        assert exc_info.value.diagnostics[0].code == (
+            "BOUNDARY_COVERAGE_INCOMPLETE"
         )

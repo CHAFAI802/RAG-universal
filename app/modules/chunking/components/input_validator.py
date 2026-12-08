@@ -208,6 +208,15 @@ class InputValidator:
         seen_ids: set[str] = set()
 
         for element in document.elements:
+            if not isinstance(element.element_id, str):
+                diagnostics.append(
+                    _diagnostic(
+                        "INPUT_INVALID_TYPE",
+                        "L'identifiant de chaque élément documentaire doit être une chaîne.",
+                    )
+                )
+                continue
+
             if element.element_id in seen_ids:
                 diagnostics.append(
                     _diagnostic(
@@ -220,6 +229,10 @@ class InputValidator:
 
             start = element.start
             end = element.end
+            source_start = element.source_start
+            source_end = element.source_end
+            offsets_valid = True
+
             if (start is None) != (end is None):
                 diagnostics.append(
                     _diagnostic(
@@ -228,19 +241,62 @@ class InputValidator:
                         element_id=element.element_id,
                     )
                 )
-                continue
-            if start is None or end is None:
-                continue
-            if start < 0 or end < start or end > text_length:
+                offsets_valid = False
+            elif start is not None:
+                # `type(...) is int` refuse les booléens, les flottants, les
+                # chaînes et tout objet non conforme (contrat 2.4, 11.4).
+                if type(start) is not int or type(end) is not int:
+                    diagnostics.append(
+                        _diagnostic(
+                            "INVALID_ELEMENT_OFFSETS",
+                            "Les bornes d'un élément doivent être des entiers stricts.",
+                            element_id=element.element_id,
+                        )
+                    )
+                    offsets_valid = False
+                elif start < 0 or end < start or end > text_length:
+                    diagnostics.append(
+                        _diagnostic(
+                            "INVALID_ELEMENT_OFFSETS",
+                            "Les bornes d'un élément sont hors des limites du texte normalisé.",
+                            element_id=element.element_id,
+                            start=start,
+                            end=end,
+                        )
+                    )
+                    offsets_valid = False
+
+            # Les positions source ne sont ni converties ni comparées à
+            # `len(text)` : leur unité dépend de l'extracteur (contrat 2.5).
+            if (source_start is None) != (source_end is None):
                 diagnostics.append(
                     _diagnostic(
                         "INVALID_ELEMENT_OFFSETS",
-                        "Les bornes d'un élément sont hors des limites du texte normalisé.",
+                        "Les bornes source d'un élément doivent être fournies ensemble.",
                         element_id=element.element_id,
-                        start=start,
-                        end=end,
                     )
                 )
+                offsets_valid = False
+            elif source_start is not None:
+                if (
+                    type(source_start) is not int
+                    or type(source_end) is not int
+                    or source_start < 0
+                    or source_end < source_start
+                ):
+                    diagnostics.append(
+                        _diagnostic(
+                            "INVALID_ELEMENT_OFFSETS",
+                            "Les bornes source d'un élément doivent être des entiers "
+                            "non booléens non négatifs cohérents.",
+                            element_id=element.element_id,
+                        )
+                    )
+                    offsets_valid = False
+
+            if not offsets_valid:
+                continue
+            if start is None or end is None:
                 continue
 
             if element.element_type in _STRUCTURAL_CONTAINERS:

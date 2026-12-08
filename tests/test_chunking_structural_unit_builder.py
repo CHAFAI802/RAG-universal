@@ -750,3 +750,69 @@ class TestCoverageAndIsTextualUnit:
         assert not hasattr(unit, "provenance")
         assert not hasattr(unit, "level")
         assert unit.explicit_ancestor_ids == ("root",)
+
+
+class TestEmptyTableCells:
+    def test_row_keeps_every_cell_including_empty(self):
+        text = "a\t\tc"
+        elements = (
+            DocumentElement(
+                element_id="table1",
+                element_type=DocumentElementType.TABLE,
+                content="",
+                order=0,
+                start=0,
+                end=4,
+            ),
+            DocumentElement(
+                element_id="row1",
+                element_type=DocumentElementType.ROW,
+                content=text,
+                order=1,
+                start=0,
+                end=4,
+                parent_id="table1",
+            ),
+            DocumentElement(
+                element_id="c1",
+                element_type=DocumentElementType.CELL,
+                content="a",
+                order=0,
+                start=0,
+                end=1,
+                parent_id="row1",
+            ),
+            DocumentElement(
+                element_id="c2",
+                element_type=DocumentElementType.CELL,
+                content="",
+                order=1,
+                start=2,
+                end=2,
+                parent_id="row1",
+            ),
+            DocumentElement(
+                element_id="c3",
+                element_type=DocumentElementType.CELL,
+                content="c",
+                order=2,
+                start=3,
+                end=4,
+                parent_id="row1",
+            ),
+        )
+        result, _ = build_units(text, elements)
+        rows = [
+            unit
+            for unit in result.units
+            if unit.kind is StructuralUnitKind.TABLE_ROW
+        ]
+        assert len(rows) == 1
+        row = rows[0]
+        assert row.atomic is True
+        assert {"c1", "c2", "c3"} <= set(row.element_ids)
+        assert all(
+            "c2" not in unit.element_ids
+            for unit in result.units
+            if unit is not row
+        )

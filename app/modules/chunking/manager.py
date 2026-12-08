@@ -186,20 +186,24 @@ class ChunkingManager:
         if diagnostic.chunk_ids:
             return diagnostic
 
-        has_positions = diagnostic.start is not None or diagnostic.end is not None
+        has_positions = (
+            diagnostic.start is not None and diagnostic.end is not None
+        )
         has_elements = bool(diagnostic.element_ids)
         if not has_positions and not has_elements:
             return diagnostic
 
-        start = diagnostic.start if diagnostic.start is not None else 0
-        end = (
-            diagnostic.end
-            if diagnostic.end is not None
-            else len(document.text)
-        )
         matched: list[Chunk] = []
         for chunk in chunks:
-            if has_positions and not (chunk.start < end and start < chunk.end):
+            if (
+                has_positions
+                and diagnostic.start is not None
+                and diagnostic.end is not None
+                and not (
+                    chunk.start < diagnostic.end
+                    and diagnostic.start < chunk.end
+                )
+            ):
                 continue
             if has_elements:
                 referenced = {

@@ -773,6 +773,7 @@ Erreurs bloquantes minimales :
 - `CHUNK_ID_DUPLICATED` ;
 - `CHUNK_ORDINAL_INVALID` ;
 - `CHUNK_OWNERSHIP_INVALID` ;
+- `CHUNK_SIZE_LIMIT_EXCEEDED` ;
 - `INPUT_FINGERPRINT_MISMATCH` ;
 - `REPRESENTATION_FINGERPRINT_MISMATCH` ;
 - `CONFIGURATION_METADATA_MISMATCH` ;
@@ -1006,7 +1007,7 @@ Le rapport immuable contient exactement les champs suivants :
 
 En politique `disjoint`, `checked_character_count` doit correspondre au nombre de caractères du texte intégral couvert. `valid` est faux si un contrôle bloquant échoue ou si `failed_checks` contient un échec bloquant. En cas de validité, `failed_checks` est vide ; les avertissements sont uniquement référencés dans `diagnostic_codes`. Un ChunkSet final exige `valid is True`.
 
-Les identifiants de contrôles obligatoires et stables sont : `chunk_ids_unique`, `chunk_ownership_valid`, `ordinals_contiguous`, `chunk_bounds_valid`, `chunk_content_matches_source`, `content_spans_partition_chunk`, `represented_references_valid`, `context_references_valid`, `chunk_ranges_disjoint`, `full_text_coverage`, `no_text_duplication`, `structural_boundaries_respected`, `input_sha256_valid`, `representation_sha256_valid`, `strategy_configuration_consistent`, `diagnostics_consistent`. Les mêmes identifiants sont utilisés dans `passed_checks` et `failed_checks` ; un contrôle ne peut apparaître que dans l'une des deux collections.
+Les identifiants de contrôles obligatoires et stables sont : `chunk_ids_typed`, `chunk_ids_unique`, `chunk_ownership_valid`, `ordinals_contiguous`, `document_order_valid`, `chunk_bounds_valid`, `chunk_content_matches_source`, `chunk_size_limit_respected`, `content_spans_partition_chunk`, `represented_references_valid`, `context_references_valid`, `chunk_ranges_disjoint`, `full_text_coverage`, `no_text_duplication`, `structural_boundaries_respected`, `input_sha256_valid`, `representation_sha256_valid`, `strategy_configuration_consistent`, `diagnostics_consistent`. `document_order_valid` vérifie l'ordre documentaire des chunks et la correspondance entre leur position dans le tuple et leur ordinal ; son échec produit `DOCUMENT_ORDER_VIOLATION`, conformément à la section 10.7. Les mêmes identifiants sont utilisés dans `passed_checks` et `failed_checks` ; un contrôle ne peut apparaître que dans l'une des deux collections.
 
 ### 11.14 Flux d'exécution et finalisation
 

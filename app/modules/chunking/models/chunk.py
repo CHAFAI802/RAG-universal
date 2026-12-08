@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
+from uuid import UUID
 
 from app.modules.preparation.document_model import (
     DocumentElement,
@@ -144,8 +145,8 @@ class ChunkCandidate:
 class Chunk:
     """Chunk public, immuable, rattaché à un unique ChunkSet."""
 
-    chunk_id: object
-    chunk_set_id: object
+    chunk_id: UUID
+    chunk_set_id: UUID
     ordinal: int
     content: str
     start: int
@@ -154,6 +155,12 @@ class Chunk:
     content_spans: tuple[ChunkContentSpan, ...]
     represented_elements: tuple[ChunkElementReference, ...]
     context_elements: tuple[ChunkElementReference, ...]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.chunk_id, UUID):
+            raise ValueError("chunk_id doit être un UUID.")
+        if not isinstance(self.chunk_set_id, UUID):
+            raise ValueError("chunk_set_id doit être un UUID.")
 
 
 __all__ = [

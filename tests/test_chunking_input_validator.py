@@ -214,6 +214,33 @@ class TestRejectedInputs:
             diagnostic.code for diagnostic in excinfo.value.diagnostics
         }
 
+    @pytest.mark.parametrize("invalid_id", [42, ["not", "an", "id"]])
+    def test_non_string_element_id_is_rejected(self, invalid_id):
+        element = _mutated_element(
+            paragraph("p1", "abc", 0),
+            element_id=invalid_id,
+        )
+        document = _with_elements(representation("abc"), (element,))
+
+        with pytest.raises(InvalidChunkingInputError) as excinfo:
+            VALIDATOR().validate(document, CONFIG)
+
+        diagnostic = next(
+            item
+            for item in excinfo.value.diagnostics
+            if item.code == "INPUT_INVALID_TYPE"
+        )
+        assert diagnostic.blocking is True
+        assert diagnostic.phase is ChunkingPhase.INPUT_VALIDATION
+        assert diagnostic.element_ids == ()
+
+    def test_string_element_id_is_accepted(self):
+        document = representation(
+            "abc",
+            elements=(paragraph("p1", "abc", 0),),
+        )
+        assert VALIDATOR().validate(document, CONFIG) is None
+
     def test_invalid_negative_offsets(self):
         document = _with_elements(
             representation("abc"),
@@ -444,3 +471,116 @@ class TestConfigurationValidation:
             VALIDATOR().validate(representation(""), CONFIG)
         for diagnostic in excinfo.value.diagnostics:
             assert diagnostic.chunk_ids == ()
+
+
+class TestStrictPositionTypes:
+    def _document_with(self, **changes):
+        base = paragraph("p1", "abc", 0)
+        return _with_elements(
+            representation("abc"),
+            (_mutated_element(base, **changes),),
+        )
+
+    def _assert_invalid_offsets(self, document):
+        with pytest.raises(InvalidChunkingInputError) as excinfo:
+            VALIDATOR().validate(document, CONFIG)
+        assert "INVALID_ELEMENT_OFFSETS" in {
+            diagnostic.code for diagnostic in excinfo.value.diagnostics
+        }
+
+    def test_float_start_is_rejected(self):
+        self._assert_invalid_offsets(self._document_with(start=0.0))
+
+    def test_float_end_is_rejected(self):
+        self._assert_invalid_offsets(self._document_with(end=3.0))
+
+    def test_bool_start_is_rejected(self):
+        self._assert_invalid_offsets(self._document_with(start=True))
+
+    def test_bool_end_is_rejected(self):
+        self._assert_invalid_offsets(self._document_with(end=False))
+
+    def test_string_start_is_rejected(self):
+        self._assert_invalid_offsets(self._document_with(start="0"))
+
+    def test_none_end_is_rejected_when_start_present(self):
+        self._assert_invalid_offsets(self._document_with(end=None))
+
+    def test_negative_start_is_rejected(self):
+        self._assert_invalid_offsets(self._document_with(start=-1))
+
+    def test_negative_end_is_rejected(self):
+        self._assert_invalid_offsets(self._document_with(start=0, end=-1))
+
+    def test_nonfinite_float_bounds_are_rejected(self):
+        for value in (float("nan"), float("inf"), float("-inf")):
+            self._assert_invalid_offsets(self._document_with(start=value))
+            self._assert_invalid_offsets(self._document_with(end=value))
+
+    def test_inverted_bounds_are_rejected(self):
+        self._assert_invalid_offsets(self._document_with(start=2, end=1))
+
+    def test_bound_beyond_text_is_rejected(self):
+        self._assert_invalid_offsets(self._document_with(end=99))
+
+    def test_source_start_string_is_rejected(self):
+        self._assert_invalid_offsets(
+            self._document_with(source_start="0", source_end=3)
+        )
+
+    def test_source_end_float_is_rejected(self):
+        self._assert_invalid_offsets(
+            self._document_with(source_start=0, source_end=3.0)
+        )
+
+    def test_source_bool_is_rejected(self):
+        self._assert_invalid_offsets(
+            self._document_with(source_start=True, source_end=3)
+        )
+
+    def test_source_single_bound_is_rejected(self):
+        self._assert_invalid_offsets(
+            self._document_with(source_start=0, source_end=None)
+        )
+
+    def test_negative_source_bound_is_rejected(self):
+        self._assert_invalid_offsets(
+            self._document_with(source_start=-1, source_end=3)
+        )
+
+    def test_inverted_source_bounds_are_rejected(self):
+        self._assert_invalid_offsets(
+            self._document_with(source_start=3, source_end=1)
+        )
+
+    def test_missing_positions_are_accepted(self):
+        document = self._document_with(start=None, end=None)
+        assert VALIDATOR().validate(document, CONFIG) is None
+
+    def test_end_equal_to_text_length_is_accepted(self):
+        assert VALIDATOR().validate(self._document_with(), CONFIG) is None
+
+    def test_empty_span_with_empty_content_is_accepted(self):
+        document = self._document_with(start=3, end=3, content="")
+        assert VALIDATOR().validate(document, CONFIG) is None
+
+    def test_multiple_invalid_elements_are_all_diagnosed(self):
+        document = _with_elements(
+            representation("abc"),
+            (
+                _mutated_element(paragraph("p1", "abc", 0), start=-1),
+                _mutated_element(paragraph("p2", "abc", 0), content="zzz"),
+            ),
+        )
+        with pytest.raises(InvalidChunkingInputError) as excinfo:
+            VALIDATOR().validate(document, CONFIG)
+        diagnostics = {
+            diagnostic.code: diagnostic.element_ids
+            for diagnostic in excinfo.value.diagnostics
+        }
+        assert diagnostics["INVALID_ELEMENT_OFFSETS"] == ("p1",)
+        assert diagnostics["ELEMENT_CONTENT_OFFSET_MISMATCH"] == ("p2",)
+
+    def test_source_positions_above_normalized_length_are_accepted(self):
+        document = self._document_with(source_start=50, source_end=60)
+        assert VALIDATOR().validate(document, CONFIG) is None

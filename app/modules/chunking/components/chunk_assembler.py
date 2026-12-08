@@ -190,7 +190,9 @@ class ChunkAssembler:
         limit = self._configuration.max_characters
 
         for group in groups:
+            boundary = None
             mandatory = False
+
             if previous is not None:
                 boundary = boundary_by_pair.get(
                     (previous.last.unit_id, group.first.unit_id)
@@ -199,8 +201,11 @@ class ChunkAssembler:
                     boundary is not None
                     and boundary.disposition is BoundaryDisposition.MANDATORY
                 )
+
             if mandatory:
-                self._validate_mandatory_group_split(previous, group, boundary_by_pair)
+                self._validate_mandatory_group_split(
+                    previous, group, boundary_by_pair
+                )
                 if current_has_unit and starts[-1] != group.start:
                     starts.append(group.start)
                 current_has_unit = False
@@ -208,8 +213,13 @@ class ChunkAssembler:
             measured = group.end - group.start
 
             if measured > limit:
-                if current_has_unit and starts[-1] != group.start:
-                    starts.append(group.start)
+                if current_has_unit:
+                    self._require_permitted_boundary(
+                        boundary, previous, group
+                    )
+                    if starts[-1] != group.start:
+                        starts.append(group.start)
+
                 self._oversized(group, measured, limit)
                 current_has_unit = True
                 previous = group
@@ -219,10 +229,58 @@ class ChunkAssembler:
                 current_has_unit
                 and len(self._text[starts[-1]: group.end]) > limit
             ):
+                self._require_permitted_boundary(
+                    boundary, previous, group
+                )
                 starts.append(group.start)
+
             current_has_unit = True
             previous = group
+
         return starts
+
+    @staticmethod
+    def _require_permitted_boundary(
+        boundary: BoundaryCandidate | None,
+        previous: _Group,
+        group: _Group,
+    ) -> None:
+        if boundary is not None and (
+            boundary.disposition is BoundaryDisposition.PERMITTED
+        ):
+            return
+
+        if boundary is None:
+            code = "BOUNDARY_COVERAGE_INCOMPLETE"
+            message = (
+                "Une fermeture déclenchée par la taille ne peut pas être "
+                "effectuée sans frontière structurelle résolue."
+            )
+        else:
+            code = "STRUCTURAL_BOUNDARY_VIOLATION"
+            message = (
+                "Une fermeture déclenchée par la taille exige une frontière "
+                "permitted. La frontière rencontrée interdit cette fermeture."
+            )
+
+        raise SegmentationIntegrityError(
+            message,
+            diagnostics=(
+                ChunkingDiagnostic(
+                    code=code,
+                    severity=DiagnosticSeverity.ERROR,
+                    phase=_PHASE,
+                    message=message,
+                    element_ids=tuple(
+                        dict.fromkeys(
+                            (*previous.element_ids, *group.element_ids)
+                        )
+                    ),
+                    start=group.start,
+                    end=previous.end,
+                ),
+            ),
+        )
 
     @staticmethod
     def _validate_mandatory_group_split(
@@ -490,6 +548,18 @@ class ChunkAssembler:
     # Références contextuelles
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _is_empty_cell(element: DocumentElement) -> bool:
+        """Cellule sans aucun caractère, représentée dans le document source."""
+
+        if element.element_type is not DocumentElementType.CELL:
+            return False
+        if element.content.strip():
+            return False
+        if element.start is None or element.end is None:
+            return True
+        return element.start == element.end
+
     def _context_references(
         self,
         chunk_units: tuple[StructuralUnit, ...],
@@ -534,12 +604,20 @@ class ChunkAssembler:
                 element = self._elements.get(element_id)
                 if element is None or element_id in represented:
                     continue
-                if element.child_ids or element.element_type in {
-                    DocumentElementType.LIST,
-                    DocumentElementType.TABLE,
-                    DocumentElementType.DOCUMENT,
-                    DocumentElementType.SECTION,
-                }:
+                if (
+                    element.child_ids
+                    or element.element_type
+                    in {
+                        DocumentElementType.LIST,
+                        DocumentElementType.TABLE,
+                        DocumentElementType.DOCUMENT,
+                        DocumentElementType.SECTION,
+                    }
+                    or self._is_empty_cell(element)
+                ):
+                    # Une cellule vide ne produit aucun span (8.3 interdit les
+                    # spans de longueur nulle) : elle reste traçable comme
+                    # référence contextuelle structurelle (4.5 et 8.4).
                     add(element_id, ContextRole.STRUCTURAL_CONTAINER)
             for resource_id in unit.resource_ids:
                 for element in self._document.elements:

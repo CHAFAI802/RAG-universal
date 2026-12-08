@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 import pytest
@@ -22,6 +23,7 @@ from app.modules.chunking import (
     DiagnosticSeverity,
 )
 from app.modules.chunking.models.chunk import ChunkCandidate
+from app.modules.chunking.models.chunk_set import ChunkSetCandidate
 from app.modules.chunking.models.configuration import MEASUREMENT_UNIT
 from app.modules.chunking.models.structure import (
     BoundaryCandidate,
@@ -355,3 +357,93 @@ def test_timezone_aware_import_used_by_report():
     from datetime import datetime, timezone
 
     assert datetime.now(timezone.utc).tzinfo is not None
+
+
+def _chunk_with_ids(chunk_id, chunk_set_id) -> Chunk:
+    return Chunk(
+        chunk_id=chunk_id,
+        chunk_set_id=chunk_set_id,
+        ordinal=0,
+        content="abc",
+        start=0,
+        end=3,
+        character_count=3,
+        content_spans=(
+            _span(ContentSpanOrigin.DOCUMENT_ELEMENT, 0, 3, "e1"),
+        ),
+        represented_elements=(),
+        context_elements=(),
+    )
+
+
+def _chunk_set_values(chunk_set_id: object) -> dict[str, object]:
+    return {
+        "chunk_set_id": chunk_set_id,
+        "document_id": None,
+        "schema_version": "1.0.0",
+        "input_sha256": "0" * 64,
+        "input_representation_sha256": "0" * 64,
+        "representation_fingerprint_version": "document-representation-c14n-v1",
+        "input_character_count": 0,
+        "source_format": None,
+        "document_provenance": Provenance(),
+        "resources": (),
+        "strategy": "structure_aware",
+        "strategy_version": "1.0.0",
+        "configuration": ChunkingConfiguration(max_characters=10),
+        "coverage_policy": CoveragePolicy.DISJOINT,
+        "chunks": (),
+        "diagnostics": (),
+        "created_at": datetime.now(timezone.utc),
+    }
+
+
+class TestChunkIdentifiers:
+    def test_valid_uuid_identifiers_are_accepted(self):
+        chunk_id = uuid4()
+        chunk_set_id = uuid4()
+        chunk = _chunk_with_ids(chunk_id, chunk_set_id)
+        assert chunk.chunk_id is chunk_id
+        assert chunk.chunk_set_id is chunk_set_id
+        assert isinstance(chunk.chunk_id, UUID)
+        assert isinstance(chunk.chunk_set_id, UUID)
+
+    @pytest.mark.parametrize(
+        "invalid_id",
+        ["chunk", "00000000-0000-0000-0000-000000000000-", 42, None, object()],
+    )
+    def test_invalid_chunk_id_is_rejected(self, invalid_id):
+        with pytest.raises(ValueError):
+            _chunk_with_ids(invalid_id, uuid4())
+
+    @pytest.mark.parametrize(
+        "invalid_id",
+        ["set", 0, None, object(), ("not", "a", "uuid")],
+    )
+    def test_invalid_chunk_set_id_is_rejected(self, invalid_id):
+        with pytest.raises(ValueError):
+            _chunk_with_ids(uuid4(), invalid_id)
+
+
+class TestChunkSetIdentifiers:
+    @pytest.mark.parametrize("invalid_id", ["set", 0, None, object()])
+    def test_candidate_rejects_non_uuid_chunk_set_id(self, invalid_id):
+        with pytest.raises(ValueError, match="chunk_set_id doit être un UUID"):
+            ChunkSetCandidate(**_chunk_set_values(invalid_id))
+
+    @pytest.mark.parametrize("invalid_id", ["set", 0, None, object()])
+    def test_chunk_set_rejects_non_uuid_chunk_set_id(self, invalid_id):
+        with pytest.raises(ValueError, match="chunk_set_id doit être un UUID"):
+            ChunkSet(
+                **_chunk_set_values(invalid_id),
+                validation_report=ChunkSetValidationReport(
+                    valid=True,
+                    checked_chunk_count=0,
+                    checked_character_count=0,
+                ),
+            )
+
+    def test_candidate_accepts_uuid_chunk_set_id(self):
+        chunk_set_id = uuid4()
+        candidate = ChunkSetCandidate(**_chunk_set_values(chunk_set_id))
+        assert candidate.chunk_set_id is chunk_set_id

@@ -251,6 +251,83 @@ class TestDiagnosticsFinalization:
         )
         assert finalized.chunk_ids == expected
 
+    def test_start_only_uses_element_ids_without_fabricating_end(self):
+        diagnostic = ChunkingDiagnostic(
+            code="PARTIAL_POSITION",
+            severity=DiagnosticSeverity.INFO,
+            phase=ChunkingPhase.CHUNK_ASSEMBLY,
+            message="info",
+            element_ids=("p1",),
+            start=12,
+        )
+        chunk_set = run()
+
+        finalized = ChunkingManager._finalize_diagnostic(
+            diagnostic, chunk_set.chunks, document()
+        )
+
+        assert finalized.chunk_ids == (chunk_set.chunks[0].chunk_id,)
+
+    def test_end_only_uses_element_ids_without_fabricating_start(self):
+        diagnostic = ChunkingDiagnostic(
+            code="PARTIAL_POSITION",
+            severity=DiagnosticSeverity.INFO,
+            phase=ChunkingPhase.CHUNK_ASSEMBLY,
+            message="info",
+            element_ids=("p3",),
+            end=1,
+        )
+        chunk_set = run()
+
+        finalized = ChunkingManager._finalize_diagnostic(
+            diagnostic, chunk_set.chunks, document()
+        )
+
+        expected = tuple(
+            chunk.chunk_id
+            for chunk in chunk_set.chunks
+            if any(
+                reference.element_id == "p3"
+                for reference in (
+                    *chunk.represented_elements,
+                    *chunk.context_elements,
+                )
+            )
+        )
+        assert finalized.chunk_ids == expected
+
+    def test_complete_position_range_attaches_by_position(self):
+        diagnostic = ChunkingDiagnostic(
+            code="POSITION_RANGE",
+            severity=DiagnosticSeverity.INFO,
+            phase=ChunkingPhase.CHUNK_ASSEMBLY,
+            message="info",
+            start=0,
+            end=3,
+        )
+        chunk_set = run()
+
+        finalized = ChunkingManager._finalize_diagnostic(
+            diagnostic, chunk_set.chunks, document()
+        )
+
+        assert finalized.chunk_ids == (chunk_set.chunks[0].chunk_id,)
+
+    def test_no_attachment_information_keeps_empty_chunk_ids(self):
+        diagnostic = ChunkingDiagnostic(
+            code="UNLOCATED",
+            severity=DiagnosticSeverity.INFO,
+            phase=ChunkingPhase.CHUNK_ASSEMBLY,
+            message="info",
+        )
+        chunk_set = run()
+
+        finalized = ChunkingManager._finalize_diagnostic(
+            diagnostic, chunk_set.chunks, document()
+        )
+
+        assert finalized.chunk_ids == ()
+
     def test_diagnostic_can_match_several_chunks_in_ordinal_order(self):
         document_ = document()
         chunk_set = run(document_)
@@ -351,3 +428,68 @@ class TestFailurePaths:
                 configuration=ChunkingConfiguration(max_characters=3),
             )
         assert isinstance(error.value.__cause__, RuntimeError)
+
+
+class TestOversizedIndivisibleUnit:
+    def test_oversized_chunk_passes_independent_size_validation(self):
+        text = "A" * 10
+        document_ = DocumentRepresentation(
+            text=text,
+            source_format="txt",
+            elements=(
+                DocumentElement(
+                    element_id="p1",
+                    element_type=DocumentElementType.PARAGRAPH,
+                    content=text,
+                    order=0,
+                    start=0,
+                    end=10,
+                ),
+            ),
+        )
+        chunk_set = ChunkingManager().chunk(
+            document_,
+            configuration=ChunkingConfiguration(max_characters=5),
+        )
+        assert len(chunk_set.chunks) == 1
+        chunk = chunk_set.chunks[0]
+        assert chunk.character_count == 10
+        oversized = [
+            diagnostic
+            for diagnostic in chunk_set.diagnostics
+            if diagnostic.code == "OVERSIZED_INDIVISIBLE_UNIT"
+        ]
+        assert len(oversized) == 1
+        assert oversized[0].chunk_ids == (chunk.chunk_id,)
+        assert dict(oversized[0].details)["measured_characters"] == 10
+        assert (
+            "chunk_size_limit_respected"
+            in chunk_set.validation_report.passed_checks
+        )
+
+
+class TestStrictOffsetValidationThroughManager:
+    def test_float_offset_raises_input_error_not_execution_error(self):
+        document_ = DocumentRepresentation(
+            text="abc",
+            source_format="txt",
+            elements=(
+                DocumentElement(
+                    element_id="p1",
+                    element_type=DocumentElementType.PARAGRAPH,
+                    content="abc",
+                    order=0,
+                    start=0.0,
+                    end=3,
+                ),
+            ),
+        )
+        with pytest.raises(InvalidChunkingInputError) as excinfo:
+            ChunkingManager().chunk(
+                document_,
+                configuration=ChunkingConfiguration(max_characters=10),
+            )
+        assert not isinstance(excinfo.value, ChunkingExecutionError)
+        assert "INVALID_ELEMENT_OFFSETS" in {
+            diagnostic.code for diagnostic in excinfo.value.diagnostics
+        }

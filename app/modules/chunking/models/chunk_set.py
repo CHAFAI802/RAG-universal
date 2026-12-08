@@ -49,6 +49,10 @@ class ChunkSetCandidate:
     diagnostics: tuple[ChunkingDiagnostic, ...]
     created_at: datetime
 
+    def __post_init__(self) -> None:
+        if not isinstance(self.chunk_set_id, UUID):
+            raise ValueError("chunk_set_id doit être un UUID.")
+
     @property
     def represented_references(self) -> tuple[ChunkElementReference, ...]:
         return tuple(
@@ -80,6 +84,10 @@ class ChunkSet:
     diagnostics: tuple[ChunkingDiagnostic, ...]
     validation_report: ChunkSetValidationReport
     created_at: datetime
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.chunk_set_id, UUID):
+            raise ValueError("chunk_set_id doit être un UUID.")
 
 
 __all__ = ["ChunkSet", "ChunkSetCandidate", "CoveragePolicy"]
