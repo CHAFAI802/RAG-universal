@@ -4,13 +4,13 @@ Projet	RAG Universal
 Document de référence	docs/07_CHUNKING_ET_EMBEDDINGS.md
 Contrat commun	docs/07A_CONTRAT_TECHNIQUE_CHUNKING.md
 Identifiant	07B
-Version	0.1
-Statut	VALIDATED
+Version	0.2
+Statut	EN REVUE — dépendance 07A ouverte
 Périmètre	Stratégie Fixed-Size Chunking exclusivement
 Module cible	app/modules/chunking/
 
 
-État documentaire : ce document est une première proposition de contrat technique. Il s'appuie sur le contrat commun 07A et sur les modèles/interfaces actuellement présents dans le dépôt GitHub. Il ne constitue pas une autorisation d'implémentation. Les choix signalés comme points à arbitrer doivent être examinés avant toute validation.
+État documentaire : cette version 0.2 traite la matrice d'audit du contrat (points A01 à A12). Les invariants algorithmiques du MVP — progression, couverture, frontières, positions, configuration — sont désormais définis et testables ; les décisions retenues sont consignées en section 16.1. Le document ne constitue pas une autorisation d'implémentation : l'intégration publique de Fixed-Size reste conditionnée à deux adaptations du contrat commun 07A, identifiées en section 16.2, qui relèvent d'un arbitrage distinct. Le statut `EN REVUE` reflète cet état. Les décisions déjà arbitrées dans les versions précédentes ne sont pas rouvertes.
 
 1. Objectif et périmètre
 1.1 Objectif
@@ -58,7 +58,7 @@ Fixed-Size est responsable de :
 - produire des candidats ordonnés ;
 - conserver les références documentaires et les spans de contenu vérifiables ;
 - émettre les diagnostics définis ;
-- déclarer la politique de couverture correspondant réellement aux intervalles produits.
+- produire des intervalles dont la politique de couverture est déterminable sans ambiguïté depuis la configuration effective ; la politique elle-même est déterminée par le manager (section 10.3).
 Le manager commun demeure responsable de l'orchestration, des empreintes, des UUID définitifs, des ordinals, de la validation finale et de la construction du ChunkSet public, conformément à 07A.
 1.5 Limites
 Fixed-Size ne :
@@ -102,6 +102,8 @@ Les contenus des DocumentElement ne remplacent jamais le texte global et ne sont
 start et end des éléments documentaires sont des indices de caractères dans le texte normalisé, avec borne initiale incluse et borne finale exclue.
 
 source_start et source_end concernent la source originale. Ils ne sont jamais utilisés pour calculer les intervalles Fixed-Size.
+
+Toutes les positions manipulées par la segmentation — limite cible, bornes de recherche de frontière, `overlap`, `start`, `end`, `content_spans` — sont exprimées dans ce même espace normalisé. Aucune position issue de la source originale n'entre dans un calcul de segmentation.
 
 Les règles de validation des positions, types, identifiants et relations définies dans 07A restent applicables.
 2.4 Documents sans structure exploitable
@@ -152,6 +154,8 @@ Sont rejetés :
 - True et False ;
 - None.
 Le contrôle doit utiliser une validation stricte du type, conformément à la règle déjà appliquée à ChunkingConfiguration.max_characters.
+
+Ces règles sont normatives et centralisées en section 4.3. Elles s'appliquent identiquement à tous les paramètres entiers de Fixed-Size.
 3.4 Comptage
 Pour chaque chunk :
 
@@ -162,15 +166,19 @@ Le comptage est effectué sur le contenu exact du chunk, chevauchement compris.
 Aucune conversion en tokens ou octets n'est effectuée.
 4. Configuration de Fixed-Size
 4.1 Principe
-La stratégie utilise la configuration commune ChunkingConfiguration et les paramètres spécifiques qui seront validés pour Fixed-Size.
+La stratégie utilise la configuration commune ChunkingConfiguration et les paramètres propres à Fixed-Size définis en section 4.2.
 
-Le modèle actuel expose max_characters. Il ne définit pas encore de paramètre de chevauchement ni de politique de frontières. Toute extension du modèle doit être explicitement prévue par le contrat et évaluée sur les autres stratégies.
-4.2 Paramètres proposés
-Paramètre	Type proposé	Rôle	État
-max_characters	int strictement positif	Taille maximale autorisée d'un chunk	Champ commun existant
-overlap_characters	entier supérieur ou égal à zéro	Nombre de caractères répétés entre deux chunks consécutifs	Décision validée
-boundary_preference	valeur énumérée (une seule valeur)	Type de frontière à privilégier lors de la coupure	Décision validée
-boundary_search_window	entier supérieur ou égal à zéro	Distance maximale de recherche en arrière depuis la limite cible, en caractères	Décision validée
+Le modèle actuel expose max_characters. Les paramètres propres à Fixed-Size y sont intégrés selon les modalités de la section 11.2. Toute extension du modèle doit rester explicitement prévue par le contrat et évaluée sur les autres stratégies.
+4.2 Paramètres
+Paramètre	Type	Rôle	Obligatoire pour `fixed_size`
+max_characters	`int`, `type(v) is int`, `v > 0`	Taille maximale autorisée d'un chunk	Oui (champ commun existant)
+overlap_characters	`int`, `type(v) is int`, `0 <= v < max_characters`	Nombre de caractères répétés entre deux chunks consécutifs	Oui
+boundary_preference	énumération fermée : `paragraph`, `sentence`, `strong_punctuation`, `whitespace`	Type de frontière à privilégier lors de la coupure	Oui
+boundary_search_window	`int`, `type(v) is int`, `v >= 0`	Distance maximale de recherche en arrière depuis la limite cible, en caractères	Oui
+
+Les quatre paramètres sont obligatoires lorsque la stratégie `fixed_size` est sélectionnée. Aucune valeur par défaut n'est définie pour aucun d'entre eux.
+
+Compatibilité du modèle commun : les trois paramètres propres à Fixed-Size restent facultatifs au niveau de `ChunkingConfiguration` — valeur `None` par défaut — afin de ne pas modifier les appels existants de Structure-aware. La valeur `None` est rejetée dès que `fixed_size` est la stratégie sélectionnée. La validation est donc conditionnée à la stratégie, conformément à la section 11.2.
 
 Règles validées pour boundary_search_window :
 
@@ -180,8 +188,9 @@ Règles validées pour boundary_search_window :
 - La valeur 0 désactive la recherche de frontière naturelle : la coupure s'effectue exactement à la limite cible.
 - Une valeur strictement positive définit la distance maximale de recherche en arrière depuis cette limite.
 - La recherche ne peut jamais remonter avant le début du chunk en cours.
-- Une frontière candidate qui produirait un chunk de longueur inférieure à overlap_characters lorsque celui-ci est positif est inadmissible.
+- La borne inférieure effective d'une position candidate est `start_i + overlap_characters + 1`. Une frontière candidate qui produirait un chunk de longueur inférieure ou égale à `overlap_characters` est inadmissible : elle empêcherait toute progression.
 - La recherche reste soumise à la limite absolue max_characters.
+- Une valeur supérieure à max_characters est acceptée. La fenêtre effective est alors limitée par la borne inférieure ci-dessus et par la limite cible ; elle n'a aucun effet supplémentaire et ne provoque pas d'erreur.
 - Si aucune frontière admissible n'est trouvée dans la fenêtre, la coupure exacte à la limite cible constitue le mécanisme de repli défini en section 5.3.
 
 Règles validées pour overlap_characters :
@@ -194,16 +203,42 @@ Règles validées pour overlap_characters :
 - Le chevauchement concerne uniquement les chunks consécutifs.
 - Les caractères communs aux chunks doivent être représentés explicitement dans leurs intervalles documentaires.
 - Le chevauchement ne doit jamais conduire à produire un chunk dépassant max_characters.
-- Le calcul précis des intervalles et la mécanique de progression restent à définir dans la spécification algorithmique.
+- Le calcul précis des intervalles et la mécanique de progression sont définis en section 6.3.
 
 Aucune valeur par défaut pour overlap_characters n'est définie par cette décision.
 
+4.3 Validation normative des paramètres
+Les règles de la présente section sont les règles normatives uniques de validation des paramètres Fixed-Size. Elles s'appliquent avant toute segmentation et sont mises en œuvre par le mécanisme commun `InvalidChunkingConfigurationError`.
+
+Règles générales, applicables identiquement à `max_characters`, `overlap_characters` et `boundary_search_window` :
+
+- le type doit être exactement `int` (`type(value) is int`) ;
+- `bool` est rejeté, même si `bool` est une sous-classe de `int` ;
+- `float` est rejeté, y compris les flottants à valeur entière (`1000.0`) ;
+- `str` est rejeté, y compris les chaînes numériques (`"1000"`) ;
+- `None` est rejeté lorsque `fixed_size` est sélectionnée ;
+- tout autre type numérique (`Decimal`, `Fraction`, scalaire NumPy, etc.) est rejeté.
+
+Contraintes de domaine :
+
+| Paramètre | Contrainte |
+|---|---|
+| `max_characters` | `value > 0` |
+| `overlap_characters` | `0 <= value < max_characters` |
+| `boundary_search_window` | `value >= 0` ; aucune borne supérieure (section 4.2) |
+
+`boundary_preference` doit appartenir exactement à l'énumération `paragraph`, `sentence`, `strong_punctuation`, `whitespace`. Toute autre valeur — `None`, chaîne non reconnue, valeur d'un autre type — est rejetée.
+
+`max_characters` est validé avant `overlap_characters` : la comparaison `overlap_characters < max_characters` n'est jamais effectuée contre une taille maximale invalide.
+
+Aucune conversion, normalisation ou correction de valeur n'est autorisée : la configuration est rejetée, jamais adaptée.
+
 Aucun paramètre supplémentaire ne doit être ajouté au modèle commun sans justification de compatibilité avec Structure-aware.
-4.3 Configuration absente ou invalide
+4.4 Configuration absente ou invalide
 Une configuration obligatoire absente, d'un type incorrect ou contenant une valeur invalide provoque une erreur explicite avant toute segmentation.
 
 Aucune valeur par défaut cachée ne doit être introduite.
-4.4 Versionnement
+4.5 Versionnement
 La configuration effective doit être conservée dans le ChunkSet selon le modèle commun. Toute évolution qui modifie les frontières ou le chevauchement doit être distinguable par la version de stratégie et/ou le schéma de configuration.
 5. Détermination des frontières de coupure
 5.1 Principe général
@@ -220,32 +255,61 @@ Si aucune frontière admissible n'est trouvée dans les conditions définies par
 
 Aucune règle de préférence documentaire, linguistique ou structurelle ne peut prévaloir sur cette limite.
 
-5.2 Types de frontières proposés
-Le paramètre boundary_preference désigne un seul type de frontière à privilégier lors de la segmentation.
+5.2 Types de frontières
+Le paramètre boundary_preference désigne un seul type de frontière à privilégier lors de la segmentation. C'est une énumération fermée de quatre valeurs, sans ordre de priorité, sans combinaison et sans repli d'un type vers un autre.
 
-Les types de frontières proposés sont :
-1. fin de paragraphe ou séparation par ligne vide ;
-2. fin de phrase ;
-3. ponctuation forte ;
-4. espace blanc.
+| Valeur | Frontière | Règle de détection de la position candidate `p` |
+|---|---|---|
+| `paragraph` | fin de paragraphe ou ligne vide | `p` est immédiatement après une suite maximale d'au moins deux sauts de ligne consécutifs, et le caractère en `p` (s'il existe) n'est pas un saut de ligne. |
+| `sentence` | fin de phrase | `p >= 1`, le caractère en `p-1` appartient à `{".", "!", "?", "…"}`, et `p == len(text)` ou le caractère en `p` est un blanc ou un caractère fermant de `{")", "]", "}", "\"", "'", "»"}`. |
+| `strong_punctuation` | ponctuation forte | `p >= 1` et le caractère en `p-1` appartient à `{";", ":", "…", "。", "！", "？", "；", "："}`. |
+| `whitespace` | espace blanc | `p >= 1`, le caractère en `p-1` est un blanc (`str.isspace()`), et `p == len(text)` ou le caractère en `p` n'est pas un blanc. |
 
-La configuration sélectionne un seul de ces types. Aucun classement ou ordre de priorité entre plusieurs types n'est défini par boundary_preference.
+Un saut de ligne est l'une des séquences `"\r\n"`, `"\n"`, `"\r"`.
 
-La coupure exacte à la limite autorisée reste le mécanisme de repli défini en section 5.3 ; elle ne constitue pas un type de frontière naturelle.
+La position candidate `p` désigne une frontière entre deux caractères : le chunk précédent se termine en `p` et le chunk suivant commence en `p - overlap_characters` (section 6.3). Le séparateur qui motive la coupure appartient donc au chunk précédent ; il n'est ni supprimé ni déplacé (section 5.5).
 
-La reconnaissance des fins de phrase multilingues reste à préciser. Aucune dépendance NLP ou linguistique externe n'est présumée.
-5.3 Absence de frontière naturelle
-Lorsque boundary_search_window est strictement positif, la stratégie recherche une frontière naturelle exclusivement en arrière depuis la limite cible, dans les limites de la fenêtre configurée.
+Les types peuvent se recouvrir : une même position peut satisfaire plusieurs règles. Seul le type sélectionné est appliqué, ce qui rend ce recouvrement sans effet.
 
-Si aucune frontière admissible n'est trouvée dans cette fenêtre, la stratégie coupe exactement à la limite cible autorisée.
+La détection est exclusivement lexicale et déterministe. Elle ne repose sur aucune analyse linguistique, aucun modèle, aucune dépendance NLP et aucune heuristique dépendante de la langue ou de la direction d'écriture. Les ensembles de caractères ci-dessus sont fermés et directement testables.
 
-Lorsque boundary_search_window vaut 0, aucune recherche de frontière naturelle n'est effectuée et la coupure exacte à la limite cible est appliquée directement.
+La coupure exacte à la limite cible reste le mécanisme de repli défini en section 5.3 ; elle ne constitue pas un type de frontière naturelle.
+5.3 Recherche et mécanisme de repli
+Pour un chunk débutant à `start_i`, la limite cible est :
 
-La recherche ne dépasse jamais max_characters et ne remonte pas avant le début du chunk en cours.
+`target = min(start_i + max_characters, len(document.text))`
+
+Lorsque `target == len(document.text)`, le chunk se termine à la fin du document : aucune recherche n'est effectuée, car aucun contenu ne subsiste au-delà de cette position.
+
+Lorsque `boundary_search_window == 0`, aucune recherche n'est effectuée et `end_i = target`.
+
+Lorsque `boundary_search_window > 0`, la stratégie n'examine que les positions candidates `p` du type `boundary_preference` vérifiant simultanément :
+
+- `p <= target` ;
+- `p >= start_i + overlap_characters + 1` ;
+- `p >= target - boundary_search_window`.
+
+La borne inférieure `start_i + overlap_characters + 1` garantit la progression : un chunk de longueur inférieure ou égale à `overlap_characters` ne ferait pas avancer le point de départ suivant. La fenêtre effective est donc bornée par `max(start_i + overlap_characters + 1, target - boundary_search_window)`.
+
+Lorsque plusieurs positions candidates sont admissibles, la plus grande est retenue, c'est-à-dire la plus proche de `target`. Aucune autre règle de départage n'est nécessaire : la sélection est déterministe.
+
+Si aucune position candidate n'est admissible, `end_i = target` et le diagnostic `FIXED_SIZE_BOUNDARY_FALLBACK` est émis (section 9.2).
+
+La recherche ne dépasse jamais `max_characters` et ne remonte jamais avant `start_i + overlap_characters + 1`. Une valeur de `boundary_search_window` supérieure à `max_characters` est acceptée et n'a aucun effet supplémentaire.
 5.4 Coupure dans un mot
-La coupure dans un mot est autorisée uniquement comme mécanisme de dernier recours, lorsqu'aucune frontière naturelle admissible n'est disponible selon `boundary_preference` et `boundary_search_window`, et que la coupure est nécessaire pour respecter `max_characters`.
+Une coupure en `p` est une coupure dans un mot lorsque les deux caractères adjacents appartiennent à un même mot, c'est-à-dire lorsque :
 
-Elle ne constitue jamais un mode de segmentation privilégié.
+- `0 < p < len(document.text)` ;
+- le caractère en `p-1` n'est pas un séparateur ;
+- le caractère en `p` n'est pas un séparateur.
+
+Un séparateur est un blanc (`str.isspace()`) ou un caractère appartenant à `{".", ",", ";", ":", "!", "?", "…", "«", "»", "(", ")", "[", "]", "{", "}", "\"", "'", "。", "、", "！", "？", "；", "："}`.
+
+Cette définition est lexicale, déterministe et indépendante de toute analyse linguistique ou dépendance NLP.
+
+La coupure dans un mot n'est autorisée que comme mécanisme de dernier recours. Elle n'est possible que lorsque `end_i == target`, que `target < len(document.text)` et qu'aucune position candidate admissible du type sélectionné n'a été trouvée. Elle ne constitue jamais un mode de segmentation privilégié.
+
+Lorsque ces conditions sont réunies et que la coupure est effectivement située dans un mot au sens ci-dessus, la stratégie émet `FIXED_SIZE_WORD_SPLIT` (section 9.2). Le diagnostic n'est pas émis lorsque la coupure de repli tombe sur un séparateur ou en bord de mot.
 
 Aucun caractère n'est supprimé, déplacé ou modifié. Le mot est simplement réparti entre deux intervalles documentaires consécutifs, dans le respect de l'ordre logique des caractères et des règles de chevauchement définies par le contrat.
 5.5 Espaces et séparateurs
@@ -257,9 +321,9 @@ Aucun nettoyage des espaces en bordure des chunks (`strip`, `lstrip`, `rstrip` o
 
 La répartition des caractères aux frontières des chunks découle exclusivement des intervalles documentaires `[start, end)`. Elle doit être déterministe et respecter les règles de chevauchement définies par le contrat.
 5.6 Frontières documentaires
-Lorsqu'une frontière structurelle fiable est disponible dans `DocumentRepresentation` à proximité de la limite cible, la stratégie peut la privilégier afin de préserver autant que possible la cohérence documentaire.
+Les frontières structurelles disponibles dans `DocumentRepresentation` ne constituent pas une source de coupure dans la présente version du contrat. La position `end_i` est déterminée exclusivement par les sections 5.2 et 5.3 : l'introduction d'une seconde source de frontière rendrait la segmentation non déterministe et contredirait la règle de sélection unique.
 
-Cette préférence reste soumise aux paramètres de segmentation et ne peut jamais entraîner un dépassement de `max_characters`.
+Les éléments documentaires servent uniquement à la traçabilité : `represented_elements`, `content_spans` et références contextuelles (section 7). Ils ne modifient jamais `start_i` ni `end_i`.
 
 Une frontière documentaire ne peut jamais autoriser :
 - un trou dans la couverture ;
@@ -286,14 +350,18 @@ Les règles contractuelles du chevauchement sont les suivantes :
 - L'activation et la quantité du chevauchement sont déterminées par la configuration effective.
 - Aucune valeur par défaut n'est implicitement définie par le présent contrat.
 
-Le mécanisme algorithmique précis de calcul et de représentation des intervalles reste à spécifier avant implémentation.
+Le mécanisme algorithmique précis de calcul et de représentation des intervalles est défini en section 6.3.
 Il convient de distinguer le chevauchement déclaré dans la configuration du chevauchement effectivement matérialisé entre les chunks.
 
 Le chevauchement effectif n'existe qu'entre deux chunks consécutifs. Si le document ne produit qu'un seul chunk, aucun chevauchement effectif n'est matérialisé, même lorsque overlap_characters est strictement positif.
 
 La politique de couverture reste néanmoins déterminée par la configuration effective.
 6.3 Calcul des intervalles
-Pour un document de longueur N, la stratégie produit une suite d'intervalles [start_i, end_i) ordonnés.
+Pour un document de longueur N, la stratégie produit une suite d'intervalles [start_i, end_i) ordonnés. Le premier chunk commence à l'origine du texte normalisé :
+
+start_0 = 0
+
+La fin end_i est déterminée selon la section 5 : soit la limite cible, soit une position de frontière admissible strictement inférieure. Elle ne peut jamais dépasser start_i + max_characters.
 
 Pour deux chunks consécutifs, le chevauchement effectif est défini par :
 
@@ -307,24 +375,37 @@ Lorsque le chevauchement est désactivé :
 
 start_(i+1) == end_i
 
-La progression entre deux chunks doit toujours être strictement positive :
+Le point de départ du chunk suivant est calculé à partir de la fin réellement produite, et non à partir d'une taille théorique :
+
+- lorsque `overlap_characters == 0` : `start_(i+1) = end_i` ;
+- lorsque `overlap_characters > 0` : `start_(i+1) = end_i - overlap_characters`.
+
+Cette règle unique garantit simultanément `actual_overlap == overlap_characters`, l'absence de trou et l'indépendance vis-à-vis de la frontière effectivement choisie. Un chunk raccourci par une frontière naturelle décale donc le départ suivant : aucun pas fixe prédéterminé n'existe.
+
+Le pas réel du chunk i est :
+
+`step_i = end_i - overlap_characters - start_i`
+
+Il est variable, borné par `max_characters - overlap_characters` (atteint lorsque le chunk est de taille maximale) et strictement positif par construction.
+
+La progression entre deux chunks est toujours strictement positive :
 
 start_(i+1) > start_i
 
-Le pas de progression est défini par :
+car la section 5.3 impose `end_i - start_i > overlap_characters`. Un chunk de longueur inférieure ou égale à `overlap_characters` est interdit : il empêcherait la progression.
 
-step = max_characters - overlap_characters
-
-Ainsi, pour chaque chunk suivant, son point de départ est déterminé à partir du point de départ précédent et du pas de progression :
-
-start_(i+1) = start_i + step
+La suite se termine au premier indice k tel que `end_k == N`.
 
 Les intervalles doivent également respecter les invariants suivants :
 - 0 <= start_i < end_i <= N ;
+- `start_0 == 0` et `end_last == N` ;
 - les intervalles sont ordonnés ;
 - aucun trou de couverture n'est autorisé ;
+- le chevauchement entre deux chunks consécutifs est exactement `overlap_characters` ;
 - aucun chevauchement ne dépasse la valeur configurée ;
 - chaque intersection entre deux chunks consécutifs correspond exactement à la politique déclarée.
+
+Le nombre de chunks est fini et majoré par N : chaque chunk fait progresser le point de départ d'au moins un caractère.
 6.4 Taille et overlap
 La longueur de chaque chunk inclut les caractères répétés :
 
@@ -341,6 +422,10 @@ Sans chevauchement, le ChunkSet utilise CoveragePolicy.DISJOINT.
 Avec chevauchement explicitement configuré, le ChunkSet utilise CoveragePolicy.DECLARED_OVERLAP.
 
 La couverture globale doit rester complète : l'union des intervalles doit couvrir exactement le texte attendu, sans trou. Les intersections ne sont admises que selon la règle d'overlap déclarée.
+
+Aucune exception de couverture n'existe. L'union des intervalles est exactement `[0, len(document.text))`, quelle que soit la configuration. La séquence est entièrement déterminée par `start_0 = 0`, `start_(i+1) = end_i - overlap_characters` (section 6.3) et `end_last = len(document.text)`.
+
+Les seules portions représentées plusieurs fois sont celles produites par le chevauchement déclaré. Aucune autre répétition, aucun trou et aucune portion omise ne sont admissibles, y compris lorsqu'une frontière naturelle raccourcit un chunk.
 
 La validation doit distinguer :
 - les répétitions intentionnelles entre chunks ;
@@ -360,6 +445,8 @@ Une couverture globale complète ne suffit pas, à elle seule, à démontrer la 
 6.6 Dernier chunk
 Le traitement du dernier chunk suit strictement la même règle de progression que les chunks précédents.
 
+Lorsque le contenu restant à partir de `start_k` tient dans `max_characters`, le dernier chunk se termine à `len(document.text)` : la limite cible coïncide avec la fin du document et aucune recherche de frontière n'est effectuée.
+
 Le dernier chunk peut être inférieur à la taille cible max_characters, lorsque le contenu restant du document ne permet pas de produire un chunk de taille maximale.
 
 Aucun chevauchement artificiel supplémentaire n'est ajouté après la fin du document.
@@ -368,7 +455,7 @@ Aucune fusion avec le chunk précédent ni aucun rééquilibrage automatique des
 
 La génération du dernier chunk doit respecter simultanément :
 - la limite maximale max_characters ;
-- la progression définie par le pas step ;
+- la progression définie en section 6.3, `start_(i+1) = end_i - overlap_characters` ;
 - la politique de chevauchement déclarée ;
 - la couverture intégrale du contenu jusqu'à la fin du document.
 7. Contrat de segmentation interne
@@ -524,9 +611,9 @@ Les règles suivantes sont obligatoires :
 - chaque intersection entre deux chunks consécutifs correspond exactement à l'overlap configuré ;
 - aucun chevauchement supplémentaire ne peut être introduit par une correction ou un réajustement des positions.
 
-Des intersections entre chunks non consécutifs peuvent apparaître lorsque la valeur de l'overlap et la taille maximale produisent mathématiquement cette situation.
+Des intersections entre chunks non consécutifs peuvent apparaître lorsqu'un chunk est raccourci de telle sorte que sa longueur effective est strictement inférieure à `2 × overlap_characters`. Cette situation résulte alors directement de la règle de progression de la section 6.3.
 
-Ces intersections sont autorisées uniquement lorsqu'elles résultent directement de la règle de segmentation définie à la section 6. Elles ne doivent jamais provenir d'une modification arbitraire des intervalles.
+Ces intersections sont autorisées uniquement lorsqu'elles résultent exactement de cette règle et des intervalles effectivement produits. Elles ne doivent jamais provenir d'une modification arbitraire des intervalles.
 
 Chaque caractère répété doit pouvoir être identifié à partir des positions des chunks qui le contiennent.
 
@@ -624,12 +711,17 @@ Les diagnostics doivent être déterministes, immuables et ne jamais contenir le
 
 Les diagnostics spécifiques à la stratégie sont limités aux situations qui ne sont pas déjà couvertes par les codes communs de 07A.
 
-| Code | Sévérité | Phase | Signification |
-|---|---|---|---|
-| `FIXED_SIZE_BOUNDARY_FALLBACK` | `info` | `boundary_detection` | Coupure à la limite exacte faute de frontière préférentielle admissible dans la fenêtre autorisée. |
-| `FIXED_SIZE_WORD_SPLIT` | `info` | `boundary_detection` | Coupure effectuée à l'intérieur d'un mot lorsque cela est nécessaire et autorisé par les règles de segmentation. |
-| `FIXED_SIZE_OVERLAP_INVALID` | `error` | `chunk_validation` | Intersection entre deux chunks consécutifs différente de la valeur d'overlap déclarée. |
-| `FIXED_SIZE_CHUNK_TOO_LARGE` | `error` | `chunk_validation` | Longueur d'un chunk supérieure à `max_characters`. |
+| Code | Sévérité | Phase | Producteur | Signification |
+|---|---|---|---|---|
+| `FIXED_SIZE_BOUNDARY_FALLBACK` | `info` | `boundary_detection` | stratégie Fixed-Size | Coupure à la limite cible faute de frontière préférentielle admissible dans la fenêtre autorisée. |
+| `FIXED_SIZE_WORD_SPLIT` | `info` | `boundary_detection` | stratégie Fixed-Size | Coupure de repli effectivement située à l'intérieur d'un mot, au sens de la section 5.4. |
+| `FIXED_SIZE_OVERLAP_INVALID` | `error` | `chunk_validation` | `ChunkSetValidator` (validateur commun) | Intersection entre deux chunks consécutifs différente de la valeur d'overlap déclarée. |
+
+La responsabilité est unique pour chaque diagnostic : la stratégie produit les diagnostics de `boundary_detection` ; le validateur commun produit le diagnostic de `chunk_validation`. Aucun diagnostic n'est produit deux fois par les deux composants.
+
+Les diagnostics de `boundary_detection` sont émis avant l'attribution des UUID définitifs : leurs `chunk_ids` valent `()` au sens de la section 10.2 de 07A. `FIXED_SIZE_OVERLAP_INVALID` est émis après la finalisation des identifiants et peut donc les référencer.
+
+Aucun code spécifique `FIXED_SIZE_CHUNK_TOO_LARGE` n'est défini. Le dépassement de taille relève du contrôle commun `chunk_size_limit_respected` et du diagnostic commun `CHUNK_SIZE_LIMIT_EXCEEDED` (07A, section 10.7) : un code spécifique en dupliquerait la signification.
 
 Les sévérités et phases utilisent exclusivement les valeurs définies dans les enums communs :
 
@@ -652,7 +744,7 @@ Les informations spécifiques à Fixed-Size sont portées par `details`, sous fo
 
 Pour les diagnostics de chevauchement invalide, les détails doivent permettre d'identifier au minimum la valeur attendue et la valeur effectivement mesurée.
 
-Pour un chunk trop grand, les détails doivent permettre d'identifier `max_characters` et la longueur effectivement constatée.
+Pour un dépassement de taille (`CHUNK_SIZE_LIMIT_EXCEEDED`), les détails doivent permettre d'identifier `max_characters` et la longueur effectivement constatée.
 
 Les diagnostics de frontière doivent permettre de localiser la décision de coupure et d'en connaître la raison, sans exposer inutilement le contenu documentaire.
 
@@ -667,7 +759,8 @@ Les situations suivantes utilisent les codes communs correspondants :
 - bornes invalides : `INVALID_CHUNK_BOUNDARIES` ;
 - contenu différent de la tranche documentaire : `CHUNK_CONTENT_MISMATCH` ;
 - référence documentaire invalide : `CHUNK_REFERENCE_INVALID` ;
-- violation de l'ordre documentaire : `DOCUMENT_ORDER_VIOLATION`.
+- violation de l'ordre documentaire : `DOCUMENT_ORDER_VIOLATION` ;
+- dépassement de la taille maximale : `CHUNK_SIZE_LIMIT_EXCEEDED`.
 
 Les autres anomalies communes sont traitées conformément aux codes, phases et exceptions définis dans 07A.
 
@@ -838,7 +931,7 @@ Le validateur doit vérifier :
 - la couverture intégrale du texte sans aucun trou ;
 - la conformité exacte de chaque intersection entre chunks consécutifs à `overlap_characters` ;
 - l'absence de chevauchement non déclaré ;
-- la cohérence des intersections entre chunks non consécutifs avec les règles mathématiques définies à la section 6 ;
+- la cohérence des intersections entre chunks non consécutifs avec les intervalles effectivement produits : une intersection non consécutive n'est acceptée que si `start_(i+2) < end_i` découle de la règle de progression de la section 6.3 ;
 - le respect de `max_characters` pour chaque chunk ;
 - l'intégrité des contenus, positions, spans et références.
 
@@ -923,7 +1016,7 @@ Ils comprennent notamment :
 
 - `max_characters`, champ commun existant ;
 - `overlap_characters`, pour définir le chevauchement ;
-- les paramètres de frontières préférentielles retenus dans le contrat, notamment la préférence de frontière et la fenêtre de recherche, si ces paramètres sont validés.
+- les paramètres de frontières préférentielles retenus en section 4.2, à savoir `boundary_preference` et `boundary_search_window`.
 
 La validation et l'interprétation des paramètres spécifiques sont conditionnées à la stratégie sélectionnée.
 
@@ -1216,12 +1309,17 @@ Les tests de configuration doivent vérifier :
 
 **Frontières :**
 
-Lorsque les paramètres de frontières sont retenus dans le contrat :
-
-- leur type est validé strictement ;
-- les valeurs énumérées sont limitées à celles autorisées ;
-- `boundary_search_window` respecte les contraintes définies dans le contrat ;
+- `boundary_preference` est obligatoire pour `fixed_size` ; `None` est rejeté ;
+- seules les quatre valeurs `paragraph`, `sentence`, `strong_punctuation`, `whitespace` sont acceptées ;
+- `boundary_search_window` est obligatoire, de type `int` strict et `>= 0` ;
+- une valeur de `boundary_search_window` supérieure ou égale à `max_characters` est acceptée et n'étend pas la recherche au-delà de la borne inférieure de la section 5.3 ;
 - aucune valeur inconnue ou invalide n'est acceptée.
+
+**Validation normative :**
+
+- les règles de la section 4.3 sont vérifiées pour chacun des trois paramètres entiers : `bool`, `float` (y compris `1000.0`), `str` (y compris `"1000"`) et `None` sont rejetés ;
+- l'absence de l'un des trois paramètres propres à Fixed-Size est rejetée lorsque `fixed_size` est sélectionnée ;
+- aucune valeur n'est convertie ni corrigée avant validation.
 
 **Configuration effective :**
 
@@ -1241,22 +1339,25 @@ Ils couvrent notamment :
 
 - frontière préférentielle présente dans la fenêtre de recherche ;
 - absence de frontière préférentielle admissible ;
-- respect des priorités entre types de frontières ;
+- respect exclusif du type sélectionné par `boundary_preference`, sans repli vers un autre type ;
 - frontière exactement à la limite de taille ;
 - frontière située avant la limite ;
-- frontière située après la limite, mais dans la fenêtre autorisée ;
+- position de frontière postérieure à la limite cible : elle ne doit jamais être retenue ;
 - frontière située hors de la fenêtre de recherche ;
+- position de frontière qui produirait un chunk de longueur inférieure ou égale à `overlap_characters` : non admissible ;
+- plusieurs frontières admissibles dans la fenêtre : la plus proche de la limite cible est retenue ;
 - coupure dans un mot lorsque nécessaire et autorisée ;
 - ponctuation multilingue ;
 - espaces, tabulations et séparateurs en bordure ;
 - mots plus longs que la taille maximale ;
 - comportement déterministe lorsque plusieurs frontières sont admissibles ;
 - respect strict de la taille maximale ;
+- absence de recherche de frontière lorsque la limite cible atteint la fin du document ;
 - absence de recherche en dehors de la fenêtre configurée.
 
 Lorsque la coupure exacte est retenue faute de frontière préférentielle admissible, vérifier le diagnostic `FIXED_SIZE_BOUNDARY_FALLBACK`.
 
-Lorsque la coupure intervient à l'intérieur d'un mot, vérifier le diagnostic `FIXED_SIZE_WORD_SPLIT`, conformément aux conditions définies dans la section 9.
+Lorsque la coupure intervient à l'intérieur d'un mot, vérifier le diagnostic `FIXED_SIZE_WORD_SPLIT`, conformément aux conditions définies aux sections 5.4 et 9.2.
 
 Aucun test ne doit accepter une frontière provoquant un dépassement de `max_characters`.
 
@@ -1269,7 +1370,7 @@ Les tests doivent vérifier les règles de couverture définies dans les section
 - couverture complète du texte ;
 - premier chunk commençant à zéro ;
 - dernier chunk se terminant à `len(document.text)` ;
-- chaque chunk suivant commençant exactement à la fin du précédent ;
+- chaque chunk suivant commençant exactement à la fin du précédent (`start_(i+1) == end_i`), y compris lorsqu'une frontière naturelle raccourcit un chunk ;
 - absence de trou ;
 - absence de chevauchement ;
 - absence de duplication accidentelle ;
@@ -1280,10 +1381,11 @@ Les tests doivent vérifier les règles de couverture définies dans les section
 - couverture complète du texte ;
 - absence de trou entre les chunks ;
 - intersection exacte entre chaque paire de chunks consécutifs ;
-- respect de la formule de progression définie à la section 6 ;
-- correspondance exacte entre l'intersection et `overlap_characters` ;
+- respect de la formule de progression `start_(i+1) == end_i - overlap_characters`, calculée sur la fin réellement produite et non sur un pas fixe ;
+- correspondance exacte entre l'intersection et `overlap_characters` à chaque paire, y compris après un chunk raccourci par une frontière naturelle ;
+- absence de trou consécutif à une frontière naturelle ;
 - absence de chevauchement non déclaré ;
-- cohérence des intersections entre chunks non consécutifs avec les intervalles effectivement calculés ;
+- cohérence des intersections entre chunks non consécutifs avec les intervalles effectivement calculés, notamment lorsqu'un chunk est plus court que `2 × overlap_characters` ;
 - absence de duplication autre que celle résultant des intervalles déclarés ;
 - dernier chunk correctement terminé à la fin du document ;
 - dernier chunk éventuellement plus court que `max_characters` ;
@@ -1766,3 +1868,43 @@ Le rapport final de l'agent doit présenter :
 L'état `CONFORME` n'est autorisé que lorsque tous les critères obligatoires du contrat sont vérifiés et que toutes les preuves correspondantes sont disponibles.
 
 Un test non exécuté, une vérification non démontrée ou une dépendance contractuelle non résolue ne peut pas
+être considéré comme une preuve de conformité. Le rapport final doit distinguer explicitement les vérifications exécutées de celles qui restent à réaliser.
+
+16. Traitement de la matrice d'audit et points ouverts
+
+16.1 Décisions d'arbitrage retenues
+
+| ID | Statut du constat | Priorité MVP | Décision retenue |
+|---|---|---|---|
+| A01 | CONFIRMÉ | BLOQUANT | La progression est calculée depuis la fin réellement produite : `start_(i+1) = end_i - overlap_characters`. Aucun pas fixe théorique ne subsiste et le pas réel devient une valeur dérivée (section 6.3). |
+| A02 | PARTIELLEMENT CONFIRMÉ | BLOQUANT | La couverture est un invariant global unique : `start_0 == 0`, `end_last == N`, aucune exception, aucun trou, y compris lorsqu'une frontière naturelle raccourcit un chunk (sections 6.3, 6.5, 8.2, 8.3). |
+| A03 | CONFIRMÉ | BLOQUANT | La détection des frontières est lexicale, fermée et déterministe ; une seule position est retenue, la plus proche de la limite cible parmi les positions admissibles ; le type sélectionné ne se replie jamais vers un autre (sections 5.2, 5.3). |
+| A04 | CONFIRMÉ | IMPORTANT | Le mot est défini par l'absence de séparateur de part et d'autre de la position ; `FIXED_SIZE_WORD_SPLIT` n'est émis que pour une coupure de repli effectivement située dans un mot (section 5.4). |
+| A05 | NON CONFIRMÉ | — | Déjà couvert par les sections 2.3, 7.5 et 8.4. Une phrase de synthèse a été ajoutée en section 2.3 : toutes les positions de segmentation sont normalisées, `source_start`/`source_end` ne sont jamais utilisés. |
+| A06 | CONFIRMÉ | IMPORTANT | Chaque diagnostic a un producteur unique : la stratégie pour `boundary_detection`, le validateur commun pour `chunk_validation`. `FIXED_SIZE_CHUNK_TOO_LARGE` est supprimé au profit du code commun `CHUNK_SIZE_LIMIT_EXCEEDED` (sections 9.2, 9.3). |
+| A07 | CONFIRMÉ | BLOQUANT | Les quatre paramètres sont obligatoires pour `fixed_size`, sans valeur par défaut. Au niveau du modèle commun, les trois paramètres propres à Fixed-Size restent facultatifs (`None`) et sont rejetés s'ils sont absents lorsque `fixed_size` est sélectionnée (section 4.2). |
+| A08 | CONFIRMÉ | IMPORTANT | Les règles de validation sont centralisées en section 4.3 et s'appliquent identiquement à tous les paramètres entiers ; `bool`, `float`, `str`, `None` et les types numériques dérivés sont rejetés. |
+| A09 | CONFIRMÉ | IMPORTANT | Une valeur de `boundary_search_window` supérieure à `max_characters` est acceptée : la fenêtre effective est bornée par `start_i + overlap_characters + 1` et par la limite cible, sans erreur (sections 4.2, 5.3). |
+| A10 | CONFIRMÉ | BLOQUANT | Le contrat commun 07A ne permet ni la sélection explicite d'une stratégie ni la validation de `declared_overlap`. Les deux adaptations minimales nécessaires sont identifiées en section 16.2 ; elles ne sont pas décidées ici. |
+| A11 | CONFIRMÉ | IMPORTANT | Les tests de la section 13 sont alignés sur les décisions ci-dessus : progression réelle, type de frontière unique, frontière postérieure à la limite, paramètres obligatoires, fenêtre non bornée supérieurement. |
+| A12 | CONFIRMÉ | BLOQUANT | Le statut `VALIDATED` ne correspondait pas à l'état réel du document. Le statut devient `EN REVUE — dépendance 07A ouverte` et la version passe à 0.2. |
+
+Arbitrage de cohérence hors matrice : la section 5.6 ne définit plus une seconde source de frontière. La position de coupure ne dépend que de `boundary_preference`, `boundary_search_window` et `max_characters` (sections 5.2 et 5.3). L'usage de frontières structurelles comme critère de coupure est reporté à une version ultérieure, car il introduirait un départage non défini entre deux sources de frontière et compromettrait le déterminisme exigé par le MVP.
+
+16.2 Dépendances ouvertes du contrat commun 07A
+
+Deux adaptations de 07A sont nécessaires pour rendre Fixed-Size intégrables publiquement. Elles ne sont pas décidées dans ce document et ne peuvent pas être appliquées sans arbitrage explicite sur 07A.
+
+**D1 — Sélection explicite de la stratégie.**
+
+- Situation actuelle : 07A expose `ChunkingManager.chunk(document, *, configuration)` (section 11.3) et fixe `structure_aware` comme seule stratégie disponible (section 14.7). Aucun mécanisme ne permet de demander `fixed_size`.
+- Adaptation minimale attendue : un moyen explicite de désigner la stratégie exécutée, sans modifier le protocole `ChunkingStrategy.segment(document, configuration)`. Une stratégie inconnue ou indisponible doit produire une erreur explicite, sans repli.
+- Conséquence si l'adaptation est refusée : Fixed-Size reste non sélectionnable ; son intégration publique demeure bloquée.
+
+**D2 — Validation de `declared_overlap`.**
+
+- Situation actuelle : 07A définit `CoveragePolicy.declared_overlap` sans en autoriser l'usage (section 8.6) et le `ChunkSetValidator` ne contrôle que `disjoint` (sections 11.12, 11.13).
+- Adaptation minimale attendue : préciser l'applicabilité des contrôles selon la politique et ajouter `declared_overlap_exact` et `no_undeclared_overlap`, `full_text_coverage` restant applicable aux deux politiques.
+- Contrainte : aucun contrôle de `disjoint` ne doit être affaibli.
+
+Tant que D1 et D2 ne sont pas arbitrées dans 07A, le statut de 07B reste `EN REVUE` et la section 15.1 continue de s'appliquer : l'implémentation ne peut pas démarrer.
