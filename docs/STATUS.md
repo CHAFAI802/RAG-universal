@@ -24,7 +24,8 @@ et indépendant des applications clientes.
 | 05 | Knowledge Bases | 1.0 | VALIDATED |
 | 06 | Pipeline ingestion | 1.0 | VALIDATED |
 | 07 | Chunking et embeddings | 1.0 | VALIDATED |
-| 07A | Contrat technique du Chunking | 0.3 | VALIDATED |
+| 07A | Contrat technique du Chunking | 0.4 | VALIDATED |
+| 07B | Contrat technique de la stratégie Fixed-Size Chunking | 0.4 | VALIDATED |
 | 08 | Moteur de recherche | 1.0 | VALIDATED |
 | 09 | Génération et LLM | 1.0 | VALIDATED |
 | 10 | API | 1.0 | VALIDATED |

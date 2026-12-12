@@ -33,6 +33,10 @@ class InvalidChunkingConfigurationError(ChunkingError):
     """Configuration de segmentation absente ou invalide."""
 
 
+class UnknownChunkingStrategyError(ChunkingError):
+    """Stratégie demandée inconnue, non enregistrée ou indisponible (07A §10.8)."""
+
+
 class DocumentStructureError(ChunkingError):
     """Structure documentaire incohérente ou indéterminable."""
 
@@ -57,4 +61,5 @@ __all__ = [
     "InvalidChunkingConfigurationError",
     "InvalidChunkingInputError",
     "SegmentationIntegrityError",
+    "UnknownChunkingStrategyError",
 ]

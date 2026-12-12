@@ -170,12 +170,17 @@ class TestStrategyContract:
 
 
 class TestArchitecture:
-    def test_only_structure_aware_strategy_exists(self):
+    def test_only_implemented_strategies_exist(self):
+        # 07B §15.4 exige `FixedSizeStrategy` ; Seules Fixed-Size et
+        # Structure-aware sont implémentées (07A §14.7).
         import app.modules.chunking.strategies as strategies
 
-        assert strategies.__all__ == ["ChunkingStrategy", "StructureAwareStrategy"]
+        assert strategies.__all__ == [
+            "ChunkingStrategy",
+            "FixedSizeStrategy",
+            "StructureAwareStrategy",
+        ]
         assert not hasattr(strategies, "RecursiveStrategy")
-        assert not hasattr(strategies, "FixedSizeStrategy")
         assert not hasattr(strategies, "SemanticStrategy")
         assert not hasattr(strategies, "AgenticStrategy")
 
@@ -203,6 +208,7 @@ class TestArchitecture:
             "SegmentationIntegrityError",
             "ChunkSetValidationError",
             "ChunkingExecutionError",
+            "UnknownChunkingStrategyError",
         }
 
     def test_models_do_not_import_components_or_manager(self):

@@ -13,6 +13,7 @@ from app.modules.chunking.exceptions import (
     InvalidChunkingConfigurationError,
     InvalidChunkingInputError,
     SegmentationIntegrityError,
+    UnknownChunkingStrategyError,
 )
 from app.modules.chunking.manager import ChunkingManager
 from app.modules.chunking.models.chunk import (
@@ -52,4 +53,5 @@ __all__ = [
     "InvalidChunkingConfigurationError",
     "InvalidChunkingInputError",
     "SegmentationIntegrityError",
+    "UnknownChunkingStrategyError",
 ]

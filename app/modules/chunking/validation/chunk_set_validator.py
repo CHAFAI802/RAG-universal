@@ -23,9 +23,14 @@ from app.modules.chunking.models.chunk import (
     ContentSpanOrigin,
     ContextRole,
 )
+from app.modules.chunking.exceptions import InvalidChunkingConfigurationError
 from app.modules.chunking.models.chunk_set import (
     ChunkSetCandidate,
     CoveragePolicy,
+)
+from app.modules.chunking.models.configuration import (
+    ChunkingConfiguration,
+    validate_fixed_size_configuration,
 )
 from app.modules.chunking.models.diagnostics import (
     ChunkSetValidationReport,
@@ -37,6 +42,7 @@ from app.modules.chunking.models.structure import BoundaryDisposition
 from app.modules.preparation.document_model import (
     DocumentElement,
     DocumentRepresentation,
+    PrimitiveMetadata,
 )
 
 REQUIRED_CHECKS: tuple[str, ...] = (
@@ -61,6 +67,16 @@ REQUIRED_CHECKS: tuple[str, ...] = (
     "diagnostics_consistent",
 )
 
+DISJOINT_CHECKS: tuple[str, ...] = (
+    "chunk_ranges_disjoint",
+    "no_text_duplication",
+)
+
+DECLARED_OVERLAP_CHECKS: tuple[str, ...] = (
+    "declared_overlap_exact",
+    "no_undeclared_overlap",
+)
+
 CHECK_CODES: dict[str, str] = {
     "chunk_ids_typed": "CHUNK_ID_INVALID",
     "chunk_ids_unique": "CHUNK_ID_DUPLICATED",
@@ -74,6 +90,8 @@ CHECK_CODES: dict[str, str] = {
     "represented_references_valid": "CHUNK_REFERENCE_INVALID",
     "context_references_valid": "CHUNK_REFERENCE_INVALID",
     "chunk_ranges_disjoint": "CHUNK_OVERLAP",
+    "declared_overlap_exact": "FIXED_SIZE_OVERLAP_INVALID",
+    "no_undeclared_overlap": "FIXED_SIZE_OVERLAP_INVALID",
     "full_text_coverage": "TEXT_COVERAGE_GAP",
     "no_text_duplication": "TEXT_COVERAGE_DUPLICATION",
     "structural_boundaries_respected": "STRUCTURAL_BOUNDARY_VIOLATION",
@@ -84,19 +102,60 @@ CHECK_CODES: dict[str, str] = {
 }
 
 
+def _overlap_measurement(
+    candidate: ChunkSetCandidate,
+) -> tuple[int | None, int | None]:
+    """Valeur attendue et intersection mesurée d'une paire non conforme.
+
+    Le premier écart rencontré est rapporté, consécutif ou non, afin que le
+    diagnostic `FIXED_SIZE_OVERLAP_INVALID` expose la valeur attendue et la
+    valeur effectivement mesurée (07B §9.2).
+    """
+
+    overlap = candidate.configuration.overlap_characters
+    if type(overlap) is not int:
+        return None, None
+    chunks = tuple(candidate.chunks)
+    for index in range(len(chunks)):
+        for later in range(index + 1, len(chunks)):
+            measured = max(0, chunks[index].end - chunks[later].start)
+            intermediate = sum(
+                chunk.end - chunk.start
+                for chunk in chunks[index + 1 : later]
+            )
+            expected = max(0, (later - index) * overlap - intermediate)
+            if measured != expected:
+                return expected, measured
+    return overlap, None
+
+
 def failure_diagnostics(
     report: ChunkSetValidationReport,
+    candidate: ChunkSetCandidate | None = None,
 ) -> tuple[ChunkingDiagnostic, ...]:
-    return tuple(
-        ChunkingDiagnostic(
-            code=CHECK_CODES.get(check, "VALIDATION_REPORT_INVALID"),
-            severity=DiagnosticSeverity.ERROR,
-            phase=ChunkingPhase.CHUNK_VALIDATION,
-            message=f"Le contrôle de validation {check!r} a échoué.",
-            details=(("check", check),),
+    diagnostics: list[ChunkingDiagnostic] = []
+    expected_overlap: int | None = None
+    measured_overlap: int | None = None
+    if candidate is not None:
+        expected_overlap, measured_overlap = _overlap_measurement(candidate)
+
+    for check in report.failed_checks:
+        details: list[tuple[str, PrimitiveMetadata]] = [("check", check)]
+        if check in DECLARED_OVERLAP_CHECKS and expected_overlap is not None:
+            details.append(
+                ("expected_overlap_characters", expected_overlap)
+            )
+            details.append(("measured_intersection", measured_overlap))
+        diagnostics.append(
+            ChunkingDiagnostic(
+                code=CHECK_CODES.get(check, "VALIDATION_REPORT_INVALID"),
+                severity=DiagnosticSeverity.ERROR,
+                phase=ChunkingPhase.CHUNK_VALIDATION,
+                message=f"Le contrôle de validation {check!r} a échoué.",
+                details=tuple(details),
+            )
         )
-        for check in report.failed_checks
-    )
+    return tuple(diagnostics)
 
 
 class ChunkSetValidator:
@@ -114,6 +173,15 @@ class ChunkSetValidator:
         chunks = tuple(candidate.chunks)
         passed: list[str] = []
         failed: list[str] = []
+
+        # Applicabilité des contrôles (07A §11.12–11.13). Les contrôles non
+        # applicables ne sont ni exécutés ni déclarés dans le rapport.
+        policy = candidate.coverage_policy
+        disjoint_applicable = policy is CoveragePolicy.DISJOINT
+        declared_overlap_applicable = policy is CoveragePolicy.DECLARED_OVERLAP
+        # `structural_boundaries_respected` dépend de la stratégie : il est
+        # obligatoire pour structure_aware et non applicable pour fixed_size.
+        structural_boundaries_applicable = candidate.strategy == "structure_aware"
 
         def check(name: str, predicate) -> bool:
             try:
@@ -220,20 +288,33 @@ class ChunkSetValidator:
         )
 
         ranges = [(chunk.start, chunk.end) for chunk in chunks]
-        check("chunk_ranges_disjoint", lambda: self._disjoint(ranges))
+        if disjoint_applicable:
+            check("chunk_ranges_disjoint", lambda: self._disjoint(ranges))
         check(
             "full_text_coverage",
-            lambda: self._partition_text(ranges, len(text)),
+            lambda: self._covers_text(ranges, len(text)),
         )
-        check(
-            "no_text_duplication",
-            lambda: sum(end - start for start, end in ranges) == len(text)
-            and self._disjoint(ranges),
-        )
-        check(
-            "structural_boundaries_respected",
-            lambda: self._boundaries_respected(document, chunks),
-        )
+        if disjoint_applicable:
+            check(
+                "no_text_duplication",
+                lambda: sum(end - start for start, end in ranges) == len(text)
+                and self._disjoint(ranges),
+            )
+        if structural_boundaries_applicable:
+            check(
+                "structural_boundaries_respected",
+                lambda: self._boundaries_respected(document, chunks),
+            )
+        if declared_overlap_applicable:
+            overlap = candidate.configuration.overlap_characters
+            check(
+                "declared_overlap_exact",
+                lambda: self._declared_overlap_exact(chunks, overlap),
+            )
+            check(
+                "no_undeclared_overlap",
+                lambda: self._no_undeclared_overlap(chunks, overlap),
+            )
         check(
             "input_sha256_valid",
             lambda: self._fingerprints.text_sha256(document)
@@ -254,15 +335,22 @@ class ChunkSetValidator:
         )
 
         ordered_passed = tuple(
-            name for name in REQUIRED_CHECKS if name in passed
+            name
+            for name in (*REQUIRED_CHECKS, *DECLARED_OVERLAP_CHECKS)
+            if name in passed
         )
         ordered_failed = tuple(
-            name for name in REQUIRED_CHECKS if name in failed
+            name
+            for name in (*REQUIRED_CHECKS, *DECLARED_OVERLAP_CHECKS)
+            if name in failed
         )
         return ChunkSetValidationReport(
             valid=not ordered_failed,
             checked_chunk_count=len(chunks),
-            checked_character_count=sum(end - start for start, end in ranges),
+            checked_character_count=self._distinct_positions(
+                ranges,
+                len(text),
+            ),
             passed_checks=ordered_passed,
             failed_checks=ordered_failed,
             diagnostic_codes=tuple(
@@ -417,6 +505,64 @@ class ChunkSetValidator:
             cursor = end
         return cursor == text_length
 
+    @classmethod
+    def _covers_text(cls, ranges, text_length: int) -> bool:
+        """L'union des intervalles est exactement `[0, text_length)`."""
+
+        union = cls._merged_ranges(ranges)
+        return (
+            len(union) == 1
+            and union[0][0] == 0
+            and union[0][1] == text_length
+        )
+
+    @staticmethod
+    def _merged_ranges(ranges) -> list[tuple[int, int]]:
+        merged: list[tuple[int, int]] = []
+        for start, end in sorted(ranges):
+            if merged and start <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+            else:
+                merged.append((start, end))
+        return merged
+
+    @classmethod
+    def _distinct_positions(cls, ranges, text_length: int) -> int:
+        """Nombre de positions documentaires distinctes couvertes (07A §11.13)."""
+
+        total = 0
+        for start, end in cls._merged_ranges(ranges):
+            low = max(0, start)
+            high = min(text_length, end)
+            if high > low:
+                total += high - low
+        return total
+
+    @staticmethod
+    def _declared_overlap_exact(chunks, overlap) -> bool:
+        if type(overlap) is not int or overlap < 0:
+            return False
+        for previous, current in zip(chunks, chunks[1:]):
+            if previous.end - current.start != overlap:
+                return False
+        return True
+
+    @staticmethod
+    def _no_undeclared_overlap(chunks, overlap) -> bool:
+        if type(overlap) is not int or overlap < 0:
+            return False
+        for index in range(len(chunks)):
+            for later in range(index + 1, len(chunks)):
+                measured = max(0, chunks[index].end - chunks[later].start)
+                intermediate = sum(
+                    chunk.end - chunk.start
+                    for chunk in chunks[index + 1 : later]
+                )
+                expected = max(0, (later - index) * overlap - intermediate)
+                if measured != expected:
+                    return False
+        return True
+
     def _size_limit_respected(
         self,
         document: DocumentRepresentation,
@@ -437,6 +583,13 @@ class ChunkSetValidator:
             return False
 
         text = document.text
+
+        if candidate.strategy == "fixed_size":
+            # Fixed-Size ne connaît aucune unité indivisible : la limite est
+            # une contrainte absolue pour chaque chunk (07B §3.2, §10.4).
+            return all(
+                len(text[chunk.start : chunk.end]) <= limit for chunk in chunks
+            )
         hierarchy = HierarchyBuilder().build(document)
         built = StructuralUnitBuilder().build(document, hierarchy.structure)
         sequence = sorted(
@@ -608,24 +761,57 @@ class ChunkSetValidator:
         document: DocumentRepresentation,
         candidate: ChunkSetCandidate,
     ) -> bool:
+        """Cohérence stratégie / configuration / politique de couverture.
+
+        La correspondance stratégie-configuration-politique est celle de 07A
+        §11.3 et 07B §10.3 ; elle ne dépend jamais du nombre de chunks.
+        """
+
         configuration = candidate.configuration
+        if not isinstance(configuration, ChunkingConfiguration):
+            return False
         if type(configuration.max_characters) is not int:
             return False
         if configuration.max_characters <= 0:
             return False
-        return (
-            candidate.strategy == "structure_aware"
+        if not isinstance(candidate.coverage_policy, CoveragePolicy):
+            return False
+
+        common = (
+            candidate.schema_version == "1.0.0"
             and candidate.strategy_version == "1.0.0"
-            and candidate.schema_version == "1.0.0"
             and candidate.representation_fingerprint_version
             == REPRESENTATION_FINGERPRINT_VERSION
-            and candidate.coverage_policy is CoveragePolicy.DISJOINT
             and candidate.input_character_count == len(document.text)
             and candidate.document_id == document.document_id
             and candidate.source_format == document.source_format
             and candidate.document_provenance == document.provenance
             and candidate.resources == document.resources
         )
+        if not common:
+            return False
+
+        if candidate.strategy == "structure_aware":
+            return candidate.coverage_policy is CoveragePolicy.DISJOINT
+
+        if candidate.strategy == "fixed_size":
+            try:
+                validate_fixed_size_configuration(configuration)
+            except InvalidChunkingConfigurationError:
+                return False
+            if not (
+                isinstance(configuration.overlap_characters, int)
+                and type(configuration.overlap_characters) is int
+            ):
+                return False
+            expected = (
+                CoveragePolicy.DECLARED_OVERLAP
+                if configuration.overlap_characters > 0
+                else CoveragePolicy.DISJOINT
+            )
+            return candidate.coverage_policy is expected
+
+        return False
 
     @staticmethod
     def _diagnostics_consistent(candidate: ChunkSetCandidate, chunks) -> bool:
@@ -647,6 +833,8 @@ class ChunkSetValidator:
 
 __all__ = [
     "CHECK_CODES",
+    "DECLARED_OVERLAP_CHECKS",
+    "DISJOINT_CHECKS",
     "ChunkSetValidator",
     "REQUIRED_CHECKS",
     "failure_diagnostics",

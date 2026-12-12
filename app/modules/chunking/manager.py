@@ -19,6 +19,8 @@ from app.modules.chunking.exceptions import (
     ChunkSetValidationError,
     ChunkingError,
     ChunkingExecutionError,
+    InvalidChunkingConfigurationError,
+    UnknownChunkingStrategyError,
 )
 from app.modules.chunking.models.chunk import Chunk, ChunkCandidate
 from app.modules.chunking.models.chunk_set import (
@@ -26,12 +28,18 @@ from app.modules.chunking.models.chunk_set import (
     ChunkSetCandidate,
     CoveragePolicy,
 )
-from app.modules.chunking.models.configuration import ChunkingConfiguration
+from app.modules.chunking.models.configuration import (
+    FIXED_SIZE_STRATEGY_NAME,
+    ChunkingConfiguration,
+    configuration_diagnostic,
+    validate_configuration_for_strategy,
+)
 from app.modules.chunking.models.diagnostics import (
     ChunkingDiagnostic,
     sort_diagnostics,
 )
 from app.modules.chunking.strategies.base import ChunkingStrategy
+from app.modules.chunking.strategies.fixed_size import FixedSizeStrategy
 from app.modules.chunking.strategies.structure_aware import (
     StructureAwareStrategy,
 )
@@ -42,6 +50,7 @@ from app.modules.chunking.validation.chunk_set_validator import (
 from app.modules.preparation.document_model import DocumentRepresentation
 
 SCHEMA_VERSION = "1.0.0"
+STRUCTURE_AWARE_STRATEGY_NAME = "structure_aware"
 
 
 class ChunkingManager:
@@ -55,9 +64,16 @@ class ChunkingManager:
         validator: ChunkSetValidator | None = None,
         fingerprint_builder: FingerprintBuilder | None = None,
     ) -> None:
+        # `structure_aware` reste la sélection par défaut ; l'injection d'une
+        # stratégie remplace cette entrée du registre sans modifier le
+        # protocole commun (07A §11.3).
         self.strategy: ChunkingStrategy = (
             strategy if strategy is not None else StructureAwareStrategy()
         )
+        self._strategies: dict[str, ChunkingStrategy] = {
+            STRUCTURE_AWARE_STRATEGY_NAME: self.strategy,
+            FIXED_SIZE_STRATEGY_NAME: FixedSizeStrategy(),
+        }
         self.input_validator = (
             input_validator if input_validator is not None else InputValidator()
         )
@@ -73,10 +89,17 @@ class ChunkingManager:
         document: DocumentRepresentation,
         *,
         configuration: ChunkingConfiguration,
+        strategy_name: str = STRUCTURE_AWARE_STRATEGY_NAME,
     ) -> ChunkSet:
         try:
             self.input_validator.validate(document, configuration)
-            segmentation = self.strategy.segment(document, configuration)
+            strategy = self._resolve_strategy(strategy_name)
+            validate_configuration_for_strategy(configuration, strategy.name)
+            coverage_policy = self._coverage_policy(
+                strategy.name,
+                configuration,
+            )
+            segmentation = strategy.segment(document, configuration)
             text_sha256 = self.fingerprint_builder.text_sha256(document)
             representation_sha256 = (
                 self.fingerprint_builder.representation_sha256(document)
@@ -110,10 +133,10 @@ class ChunkingManager:
                 source_format=document.source_format,
                 document_provenance=document.provenance,
                 resources=document.resources,
-                strategy=self.strategy.name,
-                strategy_version=self.strategy.version,
+                strategy=strategy.name,
+                strategy_version=strategy.version,
                 configuration=configuration,
-                coverage_policy=CoveragePolicy.DISJOINT,
+                coverage_policy=coverage_policy,
                 chunks=chunks,
                 diagnostics=diagnostics,
                 created_at=datetime.now(timezone.utc),
@@ -123,7 +146,7 @@ class ChunkingManager:
             if not report.valid:
                 raise ChunkSetValidationError(
                     "Le ChunkSet candidat n'a pas satisfait la validation finale.",
-                    diagnostics=failure_diagnostics(report),
+                    diagnostics=failure_diagnostics(report, candidate_set),
                 )
 
             return ChunkSet(
@@ -156,6 +179,44 @@ class ChunkingManager:
             raise ChunkingExecutionError(
                 "Une erreur inattendue est survenue pendant le chunking.",
             ) from error
+
+    def _resolve_strategy(self, strategy_name: str) -> ChunkingStrategy:
+        """Résout explicitement la stratégie demandée, sans fallback (07A §11.3)."""
+
+        if not isinstance(strategy_name, str) or strategy_name not in self._strategies:
+            raise UnknownChunkingStrategyError(
+                "La stratégie de chunking demandée est inconnue, non "
+                "enregistrée ou indisponible."
+            )
+        return self._strategies[strategy_name]
+
+    @staticmethod
+    def _coverage_policy(
+        strategy_name: str,
+        configuration: ChunkingConfiguration,
+    ) -> CoveragePolicy:
+        """Politique déterminée par la stratégie et la configuration (07A §11.3).
+
+        Elle ne dépend jamais du nombre de chunks produits ni d'une observation
+        de leurs intervalles.
+        """
+
+        if strategy_name == FIXED_SIZE_STRATEGY_NAME:
+            overlap = configuration.overlap_characters
+            if type(overlap) is not int or overlap < 0:
+                raise InvalidChunkingConfigurationError(
+                    "La politique de couverture de fixed_size exige une "
+                    "configuration d'overlap validée.",
+                    diagnostics=(
+                        configuration_diagnostic(
+                            "overlap_characters doit être un entier positif "
+                            "ou nul validé pour fixed_size."
+                        ),
+                    ),
+                )
+            if overlap > 0:
+                return CoveragePolicy.DECLARED_OVERLAP
+        return CoveragePolicy.DISJOINT
 
     @staticmethod
     def _build_chunk(

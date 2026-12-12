@@ -4,13 +4,13 @@ Projet	RAG Universal
 Document de référence	docs/07_CHUNKING_ET_EMBEDDINGS.md
 Contrat commun	docs/07A_CONTRAT_TECHNIQUE_CHUNKING.md
 Identifiant	07B
-Version	0.2
-Statut	EN REVUE — dépendance 07A ouverte
+Version	0.4
+Statut	VALIDATED
 Périmètre	Stratégie Fixed-Size Chunking exclusivement
 Module cible	app/modules/chunking/
 
 
-État documentaire : cette version 0.2 traite la matrice d'audit du contrat (points A01 à A12). Les invariants algorithmiques du MVP — progression, couverture, frontières, positions, configuration — sont désormais définis et testables ; les décisions retenues sont consignées en section 16.1. Le document ne constitue pas une autorisation d'implémentation : l'intégration publique de Fixed-Size reste conditionnée à deux adaptations du contrat commun 07A, identifiées en section 16.2, qui relèvent d'un arbitrage distinct. Le statut `EN REVUE` reflète cet état. Les décisions déjà arbitrées dans les versions précédentes ne sont pas rouvertes.
+État documentaire : cette version 0.4 conserve le traitement de la matrice d'audit du contrat (points A01 à A12, section 16.1) et les corrections mathématiques introduites en version 0.3, qui lèvent deux ambiguïtés résiduelles : le cas d'un document tenant entièrement dans un unique chunk, dont la longueur peut être inférieure ou égale à `overlap_characters` (§6.3, §6.6, §8.3), et la formalisation générale des intersections entre chunks non consécutifs pour toute paire d'indices (§6.3, §8.3, §10.4). Les décisions A01 à A12 ne sont pas modifiées. Les invariants algorithmiques du MVP — progression, couverture, frontières, positions, configuration — restent définis et testables ; les décisions retenues sont consignées en section 16.1. Cette version 0.4 aligne le document sur les mécanismes communs introduits par 07A version 0.4 : sélection explicite de la stratégie par le `ChunkingManager` (D1) et validation de `CoveragePolicy.DECLARED_OVERLAP` par le `ChunkSetValidator` (D2). Les deux dépendances sont résolues en section 16.2 ; les corrections mathématiques de la version 0.3 sont conservées intégralement et les décisions A01 à A12 ne sont pas rouvertes. Les contrats 07A version 0.4 et 07B version 0.4 étant désormais validés, l'implémentation de Fixed-Size peut commencer dans le périmètre défini par le présent contrat. Les décisions déjà arbitrées dans les versions précédentes ne sont pas rouvertes.
 
 1. Objectif et périmètre
 1.1 Objectif
@@ -188,7 +188,8 @@ Règles validées pour boundary_search_window :
 - La valeur 0 désactive la recherche de frontière naturelle : la coupure s'effectue exactement à la limite cible.
 - Une valeur strictement positive définit la distance maximale de recherche en arrière depuis cette limite.
 - La recherche ne peut jamais remonter avant le début du chunk en cours.
-- La borne inférieure effective d'une position candidate est `start_i + overlap_characters + 1`. Une frontière candidate qui produirait un chunk de longueur inférieure ou égale à `overlap_characters` est inadmissible : elle empêcherait toute progression.
+- La borne inférieure effective d'une position candidate est `start_i + overlap_characters + 1`. Une frontière candidate qui produirait un chunk de longueur inférieure ou égale à `overlap_characters` est inadmissible : ce chunk étant nécessairement suivi d'au moins un autre chunk, elle empêcherait toute progression.
+- Cette borne ne concerne que les chunks qui doivent avoir un successeur. Elle est sans objet lorsque `target == len(document.text)` (section 5.3) : le document peut alors tenir dans un unique chunk de longueur inférieure ou égale à `overlap_characters` (section 6.3).
 - La recherche reste soumise à la limite absolue max_characters.
 - Une valeur supérieure à max_characters est acceptée. La fenêtre effective est alors limitée par la borne inférieure ci-dessus et par la limite cible ; elle n'a aucun effet supplémentaire et ne provoque pas d'erreur.
 - Si aucune frontière admissible n'est trouvée dans la fenêtre, la coupure exacte à la limite cible constitue le mécanisme de repli défini en section 5.3.
@@ -201,6 +202,7 @@ Règles validées pour overlap_characters :
 - La contrainte suivante est obligatoire : 0 <= overlap_characters < max_characters.
 - Toute configuration ne respectant pas cette contrainte doit être rejetée avant le démarrage de la segmentation.
 - Le chevauchement concerne uniquement les chunks consécutifs.
+- La contrainte de longueur qui en découle ne s'applique qu'aux chunks qui doivent avoir un successeur : tout chunk non terminal vérifie `end_i - start_i > overlap_characters`. Un document produisant un unique chunk est dispensé de cette contrainte, puisqu'aucune progression n'est requise (section 6.3).
 - Les caractères communs aux chunks doivent être représentés explicitement dans leurs intervalles documentaires.
 - Le chevauchement ne doit jamais conduire à produire un chunk dépassant max_characters.
 - Le calcul précis des intervalles et la mécanique de progression sont définis en section 6.3.
@@ -290,6 +292,8 @@ Lorsque `boundary_search_window > 0`, la stratégie n'examine que les positions 
 - `p >= target - boundary_search_window`.
 
 La borne inférieure `start_i + overlap_characters + 1` garantit la progression : un chunk de longueur inférieure ou égale à `overlap_characters` ne ferait pas avancer le point de départ suivant. La fenêtre effective est donc bornée par `max(start_i + overlap_characters + 1, target - boundary_search_window)`.
+
+Cette borne n'est évaluée que lorsque `target < len(document.text)`, c'est-à-dire lorsqu'un chunk suivant est requis. Lorsque `target == len(document.text)`, aucune recherche n'est effectuée et le chunk peut être de longueur inférieure ou égale à `overlap_characters` s'il est l'unique chunk du document (section 6.3).
 
 Lorsque plusieurs positions candidates sont admissibles, la plus grande est retenue, c'est-à-dire la plus proche de `target`. Aucune autre règle de départage n'est nécessaire : la sélection est déterministe.
 
@@ -386,13 +390,19 @@ Le pas réel du chunk i est :
 
 `step_i = end_i - overlap_characters - start_i`
 
-Il est variable, borné par `max_characters - overlap_characters` (atteint lorsque le chunk est de taille maximale) et strictement positif par construction.
+Il est variable, borné par `max_characters - overlap_characters` (atteint lorsque le chunk est de taille maximale). Pour tout chunk qui possède un successeur, il est strictement positif par construction.
 
-La progression entre deux chunks est toujours strictement positive :
+**Condition de progression.** La progression entre deux chunks consécutifs est toujours strictement positive :
 
 start_(i+1) > start_i
 
-car la section 5.3 impose `end_i - start_i > overlap_characters`. Un chunk de longueur inférieure ou égale à `overlap_characters` est interdit : il empêcherait la progression.
+Pour tout chunk `i < k`, la section 5.3 impose `end_i - start_i > overlap_characters`, ce qui garantit cette inégalité. La contrainte de longueur s'écrit donc :
+
+- pour tout chunk non terminal (`i < k`) : `end_i - start_i > overlap_characters` ;
+- pour le dernier chunk d'un document produisant plusieurs chunks (`k >= 1`) : la même inégalité est vérifiée, car `end_k = N > end_(k-1)` et `start_k = end_(k-1) - overlap_characters` ;
+- pour l'unique chunk d'un document qui tient entièrement dans le premier chunk (`k == 0`, `N <= max_characters`) : aucune progression n'est requise et aucune longueur minimale ne s'applique.
+
+Un unique chunk de longueur positive inférieure ou égale à `overlap_characters` est donc admissible lorsque `start_0 == 0` et `end_0 == N`. Ce cas ne matérialise aucun chevauchement effectif (section 8.3). Une longueur inférieure ou égale à `overlap_characters` reste interdite pour tout chunk non terminal.
 
 La suite se termine au premier indice k tel que `end_k == N`.
 
@@ -401,11 +411,45 @@ Les intervalles doivent également respecter les invariants suivants :
 - `start_0 == 0` et `end_last == N` ;
 - les intervalles sont ordonnés ;
 - aucun trou de couverture n'est autorisé ;
-- le chevauchement entre deux chunks consécutifs est exactement `overlap_characters` ;
-- aucun chevauchement ne dépasse la valeur configurée ;
-- chaque intersection entre deux chunks consécutifs correspond exactement à la politique déclarée.
+- le chevauchement entre deux chunks consécutifs est exactement `overlap_characters` (aucune paire consécutive n'existe lorsque le document produit un seul chunk) ;
+- toute intersection entre deux chunks, consécutifs ou non, vérifie la formule générale ci-dessous ;
+- lorsqu'`overlap_characters > 0`, aucune intersection entre chunks non consécutifs n'atteint `overlap_characters` ; lorsqu'`overlap_characters == 0`, toute intersection non consécutive vaut `0` ;
+- aucune intersection n'est introduite hors de la progression contractuelle.
 
 Le nombre de chunks est fini et majoré par N : chaque chunk fait progresser le point de départ d'au moins un caractère.
+
+**Intersections pour toutes les paires de chunks.** Pour deux chunks d'indices `i < j`, l'intersection est le nombre de positions documentaires partagées :
+
+`intersection(i, j) = max(0, end_i - start_j)`
+
+En appliquant la règle de progression à chaque chunk intermédiaire, on obtient pour toute paire `i < j` :
+
+`intersection(i, j) = max(0, (j - i) × overlap_characters - Σ_{t=i+1}^{j-1} (end_t - start_t))`
+
+la somme étant vide lorsque `j == i + 1`. Cette formule est une conséquence algébrique de `start_(i+1) = end_i - overlap_characters` : elle ne définit aucune tolérance supplémentaire.
+
+Elle implique :
+
+- pour deux chunks consécutifs (`j == i + 1`) : `intersection(i, i+1) == overlap_characters` lorsque `overlap_characters > 0`, et `0` sinon ;
+- pour deux chunks non consécutifs (`j >= i + 2`) : l'intersection vaut exactement `max(0, (j - i) × overlap_characters - Σ_{t=i+1}^{j-1} (end_t - start_t))`, où la somme porte sur les longueurs des chunks intermédiaires effectivement produits. Lorsque `overlap_characters == 0`, l'expression se réduit à `max(0, -Σ_{t=i+1}^{j-1} (end_t - start_t))`, et vaut `0` puisque chaque chunk intermédiaire a une longueur strictement positive. Lorsque `overlap_characters > 0`, elle est strictement inférieure à `overlap_characters` : chaque chunk intermédiaire étant non terminal, sa longueur est strictement supérieure à l'overlap déclaré, c'est-à-dire `end_t - start_t > overlap_characters` pour tout `t` tel que `i < t < j`. La somme des longueurs intermédiaires est donc strictement supérieure à `(j - i - 1) × overlap_characters`, d'où il découle que toute intersection non consécutive positive est strictement inférieure à `overlap_characters`. Elle peut être :
+  - strictement positive si la somme des longueurs intermédiaires est inférieure à `(j - i) × overlap_characters` ;
+  - nulle si la somme des longueurs intermédiaires est supérieure ou égale à `(j - i) × overlap_characters`.
+- un raccourcissement par une frontière naturelle est une cause possible d'une intersection non consécutive strictement positive, mais n'est pas une condition nécessaire : l'intersection découle exclusivement des intervalles effectivement produits et de la formule ci-dessus, quelle que soit la raison de ces intervalles ;
+- un chunk peut donc intersecter plusieurs chunks postérieurs ; ces intersections décroissent avec l'écart d'indice et, lorsqu'`overlap_characters > 0` et qu'elles sont positives, restent strictement inférieures à `overlap_characters` ;
+- aucune intersection non consécutive ne peut être ajoutée, supprimée ou élargie indépendamment des intervalles produits.
+
+Exemple de référence (`overlap_characters = 40`, `max_characters = 42`, aucun chunk raccourci) :
+
+| Chunk | Intervalle |
+|---|---|
+| 1 | `[0, 42)` |
+| 2 | `[2, 44)` |
+| 3 | `[4, 46)` |
+| 4 | `[6, 48)` |
+
+Les intersections consécutives valent 40. L'intersection des chunks 1 et 3 vaut `2 × 40 - 42 = 38` ; celle des chunks 1 et 4 vaut `3 × 40 - 2 × 42 = 36`. Ces valeurs découlent de la progression contractuelle et ne constituent pas des chevauchements non déclarés.
+
+Est un **chevauchement non déclaré** toute intersection qui ne vérifie pas la formule ci-dessus pour la paire considérée — notamment une intersection consécutive différente de `overlap_characters`, ou, lorsque `overlap_characters > 0`, une intersection non consécutive supérieure ou égale à `overlap_characters`. Lorsque `overlap_characters == 0`, toute intersection non consécutive vaut `0` et est conforme à la formule : aucune intersection non consécutive n'est rejetée dans ce cas.
 6.4 Taille et overlap
 La longueur de chaque chunk inclut les caractères répétés :
 
@@ -421,7 +465,9 @@ Sans chevauchement, le ChunkSet utilise CoveragePolicy.DISJOINT.
 
 Avec chevauchement explicitement configuré, le ChunkSet utilise CoveragePolicy.DECLARED_OVERLAP.
 
-La couverture globale doit rester complète : l'union des intervalles doit couvrir exactement le texte attendu, sans trou. Les intersections ne sont admises que selon la règle d'overlap déclarée.
+Cette politique est déterminée par le `ChunkingManager` à partir de la stratégie sélectionnée et de la configuration validée (section 10.3), puis inscrite dans `ChunkSetCandidate.coverage_policy`. La stratégie ne transmet pas cette politique dans `StrategySegmentationResult`, et sa détermination ne dépend ni du nombre de chunks produits ni d'une observation de leurs intervalles.
+
+La couverture globale doit rester complète : l'union des intervalles doit couvrir exactement le texte attendu, sans trou. Les intersections ne sont admises que si elles vérifient la formule générale de la section 6.3 pour la paire considérée : exactement `overlap_characters` entre chunks consécutifs lorsqu'`overlap_characters > 0` (et 0 lorsque `overlap_characters == 0`), et, entre chunks non consécutifs, la valeur donnée par la formule générale, qui est nulle lorsque `overlap_characters == 0` et strictement inférieure à `overlap_characters` lorsqu'elle est positive.
 
 Aucune exception de couverture n'existe. L'union des intervalles est exactement `[0, len(document.text))`, quelle que soit la configuration. La séquence est entièrement déterminée par `start_0 = 0`, `start_(i+1) = end_i - overlap_characters` (section 6.3) et `end_last = len(document.text)`.
 
@@ -439,7 +485,8 @@ La validation doit vérifier séparément :
 - l'ordre et la continuité des intervalles ;
 - la progression entre les chunks ;
 - la conformité de chaque intersection entre deux chunks consécutifs ;
-- l'absence de chevauchement non déclaré ;
+- la conformité de toutes les intersections entre chunks non consécutifs à la formule générale de la section 6.3 ;
+- l'absence de chevauchement non déclaré, évaluée sur les positions documentaires ;
 - l'absence de duplication accidentelle.
 Une couverture globale complète ne suffit pas, à elle seule, à démontrer la conformité du chevauchement.
 6.6 Dernier chunk
@@ -448,6 +495,8 @@ Le traitement du dernier chunk suit strictement la même règle de progression q
 Lorsque le contenu restant à partir de `start_k` tient dans `max_characters`, le dernier chunk se termine à `len(document.text)` : la limite cible coïncide avec la fin du document et aucune recherche de frontière n'est effectuée.
 
 Le dernier chunk peut être inférieur à la taille cible max_characters, lorsque le contenu restant du document ne permet pas de produire un chunk de taille maximale.
+
+Lorsque `k >= 1`, la progression impose `end_k > end_(k-1)`, donc la longueur du dernier chunk est strictement supérieure à `overlap_characters`. Un dernier chunk de longueur inférieure ou égale à `overlap_characters` ne peut donc se produire que lorsqu'il est l'unique chunk du document (`k == 0`) : aucune progression n'est alors requise et aucune longueur minimale ne s'applique (section 6.3).
 
 Aucun chevauchement artificiel supplémentaire n'est ajouté après la fin du document.
 
@@ -611,13 +660,21 @@ Les règles suivantes sont obligatoires :
 - chaque intersection entre deux chunks consécutifs correspond exactement à l'overlap configuré ;
 - aucun chevauchement supplémentaire ne peut être introduit par une correction ou un réajustement des positions.
 
-Des intersections entre chunks non consécutifs peuvent apparaître lorsqu'un chunk est raccourci de telle sorte que sa longueur effective est strictement inférieure à `2 × overlap_characters`. Cette situation résulte alors directement de la règle de progression de la section 6.3.
+Des intersections entre chunks non consécutifs peuvent apparaître. Une cause possible est un chunk intermédiaire raccourci par une frontière naturelle ; une autre est la configuration combinée de `max_characters` et `overlap_characters` qui peut conduire à des longueurs intermédiaires suffisamment petites pour que la somme intermédiaire soit inférieure à `(j - i) × overlap_characters`.
 
-Ces intersections sont autorisées uniquement lorsqu'elles résultent exactement de cette règle et des intervalles effectivement produits. Elles ne doivent jamais provenir d'une modification arbitraire des intervalles.
+Pour deux chunks d'indices `i < j`, l'intersection vaut :
+
+`intersection(i, j) = max(0, (j - i) × overlap_characters - Σ_{t=i+1}^{j-1} (end_t - start_t))`
+
+conformément à la section 6.3. Un chunk peut donc intersecter plusieurs chunks postérieurs. Ces intersections décroissent avec l'écart d'indice et restent toujours strictement inférieures à `overlap_characters` lorsque `overlap_characters > 0` et qu'elles sont positives, alors que l'intersection entre chunks consécutifs vaut exactement `overlap_characters`. Lorsque `overlap_characters == 0`, l'expression se réduit à `0` pour toute paire, y compris pour les paires non consécutives.
+
+Ces intersections sont autorisées uniquement lorsqu'elles sont exactement égales à la valeur donnée par cette formule pour les intervalles effectivement produits. Elles ne doivent jamais provenir d'une modification arbitraire des intervalles. Toute intersection non conforme à la formule est un chevauchement non déclaré.
+
+La validation porte exclusivement sur les positions documentaires des intervalles. Une même portion textuelle peut être représentée dans plus de deux chunks ; en revanche, deux occurrences textuelles identiques situées à des positions documentaires disjointes ne constituent pas un chevauchement et ne doivent jamais être signalées comme tel.
 
 Chaque caractère répété doit pouvoir être identifié à partir des positions des chunks qui le contiennent.
 
-Lorsqu'un seul chunk est produit, aucun chevauchement effectif n'est matérialisé, même si la configuration déclare un overlap positif.
+Lorsqu'un seul chunk est produit, aucun chevauchement effectif n'est matérialisé, même si la configuration déclare un overlap positif. Ce chunk peut alors être de longueur inférieure ou égale à `overlap_characters` (section 6.3) : aucune intersection n'existe et aucune progression n'est exigée.
 
 La configuration déclarée et le chevauchement effectivement observé restent deux informations distinctes.
 
@@ -823,16 +880,17 @@ La stratégie s'intègre dans l'orchestration du `ChunkingManager` sans contourn
 
 Le parcours respecte l'ordre général défini dans 07A :
 
-1. validation de l'entrée documentaire et de la configuration effective ;
-2. résolution de la stratégie explicitement sélectionnée ;
-3. exécution de la stratégie et production des candidats ;
-4. conservation des diagnostics produits ;
-5. calcul des empreintes documentaires par `FingerprintBuilder` ;
-6. attribution des UUID et ordinals par le manager ;
-7. détermination de la politique de couverture effective ;
-8. construction du `ChunkSetCandidate` ;
-9. validation finale par `ChunkSetValidator` ;
-10. construction du `ChunkSet` public uniquement si le rapport est valide.
+1. validation commune de l'entrée documentaire et de la configuration ;
+2. résolution de la stratégie explicitement sélectionnée ; une stratégie inconnue, non enregistrée ou indisponible échoue à cette étape ;
+3. validation des paramètres spécifiques à la stratégie résolue ;
+4. exécution de la stratégie et production des candidats ;
+5. conservation des diagnostics produits ;
+6. calcul des empreintes documentaires par `FingerprintBuilder` ;
+7. attribution des UUID et ordinals par le manager ;
+8. détermination de la politique de couverture effective ;
+9. construction du `ChunkSetCandidate` ;
+10. validation finale par `ChunkSetValidator` ;
+11. construction du `ChunkSet` public uniquement si le rapport est valide.
 
 Aucune étape commune ne peut être contournée ou remplacée par une opération propre à Fixed-Size.
 
@@ -930,21 +988,27 @@ Le validateur doit vérifier :
 
 - la couverture intégrale du texte sans aucun trou ;
 - la conformité exacte de chaque intersection entre chunks consécutifs à `overlap_characters` ;
-- l'absence de chevauchement non déclaré ;
-- la cohérence des intersections entre chunks non consécutifs avec les intervalles effectivement produits : une intersection non consécutive n'est acceptée que si `start_(i+2) < end_i` découle de la règle de progression de la section 6.3 ;
+- la conformité de toutes les intersections entre chunks non consécutifs à la formule générale de la section 6.3 ; pour `overlap_characters == 0`, cette formule se réduit à `0` pour toute paire non consécutive, ce qui est cohérent avec la partition de la couverture sans overlap ;
+- l'absence de chevauchement non déclaré, évaluée sur les positions documentaires ;
 - le respect de `max_characters` pour chaque chunk ;
 - l'intégrité des contenus, positions, spans et références.
 
+**Conditions de réussite des contrôles de couverture :**
+
+- `full_text_coverage` : l'union des intervalles est exactement `[0, N)` ; aucune position n'est omise ; le contrôle est applicable aux deux politiques.
+- `declared_overlap_exact` : pour chaque paire consécutive `(i, i+1)` effectivement produite, `end_i - start_(i+1) == overlap_characters`. Le contrôle réussit par vacuité lorsqu'un unique chunk est produit. Il échoue dès qu'une paire consécutive présente une intersection différente de la valeur déclarée.
+- `no_undeclared_overlap` : pour toute paire `i < j`, l'intersection mesurée sur les positions documentaires vaut exactement `max(0, (j - i) × overlap_characters - Σ_{t=i+1}^{j-1} (end_t - start_t))` ; le contrôle réussit si cette égalité est vérifiée pour chaque paire. Il échoue notamment pour une intersection consécutive différente de `overlap_characters` et pour une intersection non consécutive dont la valeur diffère de la formule. Lorsque `overlap_characters == 0`, l'expression se réduit à `0` pour toute paire, y compris pour les paires non consécutives. Il porte exclusivement sur les positions, jamais sur une comparaison des contenus textuels.
+
 Les contrôles propres à `DISJOINT`, notamment l'exigence d'absence totale de chevauchement, ne doivent pas être appliqués comme des contraintes à `DECLARED_OVERLAP`.
 
-Le contrat commun 07A devra donc préciser l'applicabilité des contrôles selon la politique de couverture et intégrer les contrôles spécifiques nécessaires, notamment :
+Le contrat commun 07A (version 0.4, sections 11.12 et 11.13) précise l'applicabilité des contrôles selon la politique de couverture et définit les contrôles spécifiques nécessaires, notamment :
 
 - `declared_overlap_exact` ;
 - `no_undeclared_overlap`.
 
-Le contrôle `full_text_coverage` reste applicable aux deux politiques.
+Le contrôle `full_text_coverage` reste applicable aux deux politiques. Les contrôles `chunk_ranges_disjoint` et `no_text_duplication` ne s'appliquent qu'à `DISJOINT`. Les contrôles non applicables à la politique du candidat ne sont ni exécutés ni déclarés dans le rapport de validation.
 
-Cette extension du validateur doit préserver les contrôles et les comportements existants de `DISJOINT`. Elle ne doit ni les affaiblir ni modifier leur signification.
+Cette extension du validateur préserve les contrôles et les comportements existants de `DISJOINT` : elle ne les affaiblit pas et ne modifie pas leur signification.
 
 Un rapport invalide provoque une `ChunkSetValidationError`. Aucun `ChunkSet` partiel ou invalide ne peut être retourné.
 
@@ -958,11 +1022,11 @@ Une stratégie inconnue, non enregistrée ou indisponible déclenche une erreur 
 
 Aucun fallback silencieux vers `structure_aware` ou vers une autre stratégie n'est autorisé.
 
-Le contrat commun 07A expose actuellement une interface publique `ChunkingManager.chunk(document, configuration=...)` qui ne définit pas de mécanisme de sélection de stratégie.
+Le contrat commun 07A (version 0.4, section 11.3) définit ce mécanisme : `ChunkingManager.chunk(document, *, configuration, strategy_name="structure_aware")`. Le nom de la stratégie est explicite, `structure_aware` reste la sélection par défaut, le manager possède le mécanisme de résolution des stratégies enregistrées, et une stratégie inconnue, non enregistrée ou indisponible produit une erreur explicite sans repli. Le protocole `ChunkingStrategy.segment()` n'est pas modifié.
 
-Il devra donc être révisé pour définir explicitement cette sélection et permettre l'intégration de Fixed-Size, sans modifier le protocole `ChunkingStrategy.segment()`.
+La sélection est indépendante de `ChunkingConfiguration` : aucun paramètre de configuration ne désigne une stratégie, et aucune stratégie n'est déduite du contenu ou des métadonnées documentaires.
 
-Tant que ce mécanisme n'est pas défini et validé dans 07A, l'intégration publique de Fixed-Size reste un point bloquant.
+L'intégration publique de Fixed-Size reste conditionnée à la validation de 07A version 0.4.
 
 La stratégie Structure-aware doit conserver son comportement actuel et continuer à utiliser exclusivement `CoveragePolicy.DISJOINT`.
 11. Modèles communs et compatibilité
@@ -1039,7 +1103,7 @@ Aucune nouvelle valeur d'enum n'est créée pour Fixed-Size.
 
 **Validation de la couverture :**
 
-Le validateur commun doit prendre en charge les deux politiques de couverture.
+Le validateur commun prend en charge les deux politiques de couverture, conformément à 07A version 0.4 (sections 11.12 et 11.13).
 
 L'extension nécessaire concerne notamment :
 
@@ -1056,9 +1120,9 @@ Ces contrôles doivent être intégrés sans affaiblir les validations existante
 
 Le mécanisme de sélection explicite de Fixed-Size relève du `ChunkingManager`.
 
-Le contrat commun 07A doit définir l'extension nécessaire de son interface publique, tout en conservant le protocole commun `ChunkingStrategy.segment()` sans modification.
+Le contrat commun 07A (version 0.4, section 11.3) définit l'extension nécessaire de son interface publique, tout en conservant le protocole commun `ChunkingStrategy.segment()` sans modification : paramètre `strategy_name`, valeur par défaut `structure_aware`, résolution explicite des stratégies enregistrées et erreur explicite sans fallback.
 
-Cette extension ne doit pas créer de dépendance entre la stratégie Fixed-Size et les mécanismes internes de Structure-aware.
+Cette extension ne crée pas de dépendance entre la stratégie Fixed-Size et les mécanismes internes de Structure-aware.
 
 **Modèle documentaire :**
 
@@ -1396,10 +1460,20 @@ Les tests doivent couvrir plusieurs configurations d'overlap, notamment celles o
 
 Ces intersections ne sont pas considérées comme invalides lorsqu'elles résultent exactement de la règle de segmentation définie à la section 6.
 
+**Intersections non consécutives :**
+
+- séquence de quatre chunks produisant une intersection strictement positive et strictement inférieure à `overlap_characters` pour la paire `(1, 3)` — par exemple `overlap_characters = 40`, `max_characters = 42` et intervalles `[0, 42)`, `[2, 44)`, `[4, 46)`, `[6, 48)` : intersection de 38 entre les chunks 1 et 3, de 36 entre les chunks 1 et 4 ;
+- intersection non consécutive nulle lorsque les chunks intermédiaires ne sont pas raccourcis ;
+- chunk intersectant trois chunks postérieurs ou plus, avec des valeurs strictement décroissantes lorsqu'elles sont positives — ces valeurs restent strictement inférieures à `overlap_characters` lorsque `overlap_characters > 0` ;
+- rejet d'une intersection non consécutive supérieure ou égale à `overlap_characters` lorsque `overlap_characters > 0`, qualifiée de chevauchement non déclaré ; pour `overlap_characters == 0`, toute intersection non consécutive vaut `0` et est conforme à la formule, aucune intersection non consécutive n'est alors rejetée ;
+- distinction entre une répétition de contenu à deux positions documentaires différentes et un chevauchement d'intervalles : deux textes identiques à des positions disjointes ne produisent aucune erreur de chevauchement.
+
 **Cas particuliers :**
 
 - document produisant un seul chunk avec overlap nul ;
 - document produisant un seul chunk avec overlap positif ;
+- document de longueur inférieure ou égale à `overlap_characters` avec `overlap_characters > 0` : un unique chunk `[0, N)` est produit, valide, sans chevauchement effectif — par exemple `max_characters = 100`, `overlap_characters = 40`, `N = 20` ;
+- chunk non terminal de longueur inférieure ou égale à `overlap_characters` : toujours rejeté, aucune exception ne s'applique ;
 - reliquat final court ;
 - texte dont la longueur est exactement une taille de chunk ;
 - texte dont la longueur nécessite un chunk supplémentaire ;
@@ -1494,7 +1568,7 @@ Ils couvrent notamment :
 
 Ces tests doivent vérifier que l'extension de `ChunkSetValidator` ne modifie pas le comportement validé de Structure-aware.
 
-Les tests de sélection explicite ne peuvent être finalisés qu'après définition du mécanisme correspondant dans le contrat commun 07A.
+Le mécanisme de sélection explicite est défini dans 07A version 0.4 (section 11.3) ; les tests correspondants peuvent s'y référer.
 
 13.8 Tests de reproductibilité
 
@@ -1659,9 +1733,9 @@ Fixed-Size est accepté uniquement lorsque toutes les conditions suivantes sont 
 - aucun comportement validé de Structure-aware n'est altéré ;
 - les preuves d'exécution et les comptes rendus sont disponibles.
 
-L'acceptation finale de Fixed-Size reste conditionnée à la résolution et à la validation des dépendances identifiées dans 07A, notamment la sélection explicite des stratégies et la validation de `DECLARED_OVERLAP`.
+Les dépendances D1 et D2 identifiées en section 16.2 — sélection explicite des stratégies et validation de `DECLARED_OVERLAP` — sont résolues dans 07A version 0.4. L'acceptation finale de Fixed-Size reste conditionnée à la validation de 07A version 0.4 et de la présente version 0.4.
 
-Aucune implémentation ne peut être considérée comme conforme tant que ces conditions ne sont pas satisfaites.
+Aucune implémentation ne peut être considérée comme conforme tant que ces validations ne sont pas acquises.
 14. Extensibilité et coexistence des stratégies
 
 14.1 Stratégies distinctes
@@ -1765,9 +1839,7 @@ L'indisponibilité d'une stratégie ne peut pas être interprétée comme une au
 
 Le mécanisme de sélection doit préserver l'isolement des stratégies et garantir que la configuration transmise correspond exclusivement à la stratégie demandée.
 
-Le contrat commun 07A doit définir et valider ce mécanisme de sélection avant que la coexistence opérationnelle de plusieurs stratégies soit considérée comme disponible.
-
-Tant que cette évolution n'est pas validée, la règle existante de 07A demeure applicable : seule Structure-aware est disponible en Phase 1.
+Ce mécanisme de sélection est défini dans 07A version 0.4 (section 11.3). Sa disponibilité opérationnelle reste soumise à la validation de cette version et à l'implémentation effective des stratégies concernées : une stratégie décrite par un contrat validé mais non enregistrée ou non implémentée reste indisponible, et sa demande échoue explicitement.
 15. Périmètre d'implémentation, livrables et clôture
 
 15.1 Intervention autorisée
@@ -1775,8 +1847,7 @@ Tant que cette évolution n'est pas validée, la règle existante de 07A demeure
 L'implémentation de Fixed-Size ne peut commencer qu'après :
 
 - validation formelle du présent contrat 07B ;
-- résolution des dépendances contractuelles identifiées dans 07A ;
-- validation des adaptations nécessaires du contrat commun ;
+- validation des adaptations du contrat commun 07A version 0.4, qui résolvent D1 et D2 (section 16.2) ;
 - autorisation de démarrer l'implémentation.
 
 Après satisfaction de ces conditions, l'intervention est limitée exclusivement aux répertoires suivants :
@@ -1814,7 +1885,7 @@ En particulier :
 - aucun branchement automatique à Ingestion n'est autorisé ;
 - aucun endpoint, stockage, persistance, embedding ou indexation ne doit être ajouté.
 
-Les adaptations du contrat commun 07A éventuellement nécessaires à la sélection des stratégies et à la validation de `DECLARED_OVERLAP` constituent un chantier documentaire préalable distinct.
+Les adaptations du contrat commun 07A nécessaires à la sélection des stratégies et à la validation de `DECLARED_OVERLAP` ont été traitées dans le chantier documentaire distinct de 07A version 0.4.
 
 La présente autorisation d'implémentation ne vaut pas autorisation de modifier 07A ou d'autres documents existants.
 
@@ -1891,20 +1962,21 @@ Un test non exécuté, une vérification non démontrée ou une dépendance cont
 
 Arbitrage de cohérence hors matrice : la section 5.6 ne définit plus une seconde source de frontière. La position de coupure ne dépend que de `boundary_preference`, `boundary_search_window` et `max_characters` (sections 5.2 et 5.3). L'usage de frontières structurelles comme critère de coupure est reporté à une version ultérieure, car il introduirait un départage non défini entre deux sources de frontière et compromettrait le déterminisme exigé par le MVP.
 
-16.2 Dépendances ouvertes du contrat commun 07A
+16.2 Dépendances D1 et D2 — résolues par 07A version 0.4
 
-Deux adaptations de 07A sont nécessaires pour rendre Fixed-Size intégrables publiquement. Elles ne sont pas décidées dans ce document et ne peuvent pas être appliquées sans arbitrage explicite sur 07A.
+Deux adaptations de 07A étaient nécessaires pour rendre Fixed-Size intégrable publiquement. Elles sont désormais définies dans 07A version 0.4, dont la validation formelle reste requise. Les décisions A01 à A12 ne sont pas rouvertes.
 
 **D1 — Sélection explicite de la stratégie.**
 
-- Situation actuelle : 07A expose `ChunkingManager.chunk(document, *, configuration)` (section 11.3) et fixe `structure_aware` comme seule stratégie disponible (section 14.7). Aucun mécanisme ne permet de demander `fixed_size`.
-- Adaptation minimale attendue : un moyen explicite de désigner la stratégie exécutée, sans modifier le protocole `ChunkingStrategy.segment(document, configuration)`. Une stratégie inconnue ou indisponible doit produire une erreur explicite, sans repli.
-- Conséquence si l'adaptation est refusée : Fixed-Size reste non sélectionnable ; son intégration publique demeure bloquée.
+- Situation initiale : 07A exposait `ChunkingManager.chunk(document, *, configuration)` (section 11.3) et fixait `structure_aware` comme seule stratégie disponible (section 14.7). Aucun mécanisme ne permettait de demander `fixed_size`.
+- Résolution retenue dans 07A version 0.4 : interface `chunk(document, *, configuration, strategy_name="structure_aware")`, `structure_aware` par défaut, résolution explicite des stratégies enregistrées par le manager, erreur explicite `UnknownChunkingStrategyError` pour une stratégie inconnue, non enregistrée ou indisponible, aucun fallback. Le protocole `ChunkingStrategy.segment(document, configuration)` reste inchangé. La stratégie est résolue avant la validation de ses paramètres spécifiques, la validation commune du document restant obligatoire (§11.3, §11.14, §14.7).
+- État : résolu dans 07A version 0.4 ; la validation formelle de 07A 0.4 reste requise avant implémentation.
 
 **D2 — Validation de `declared_overlap`.**
 
-- Situation actuelle : 07A définit `CoveragePolicy.declared_overlap` sans en autoriser l'usage (section 8.6) et le `ChunkSetValidator` ne contrôle que `disjoint` (sections 11.12, 11.13).
-- Adaptation minimale attendue : préciser l'applicabilité des contrôles selon la politique et ajouter `declared_overlap_exact` et `no_undeclared_overlap`, `full_text_coverage` restant applicable aux deux politiques.
-- Contrainte : aucun contrôle de `disjoint` ne doit être affaibli.
+- Situation initiale : 07A définissait `CoveragePolicy.declared_overlap` sans en autoriser l'usage (section 8.6) et le `ChunkSetValidator` ne contrôlait que `disjoint` (sections 11.12, 11.13).
+- Résolution retenue dans 07A version 0.4 : `declared_overlap` est autorisé pour les stratégies dont le contrat est validé ; la politique est déterminée par le manager à partir de la stratégie et de la configuration validée (tableau de la section 10.3) ; le validateur applique des contrôles conditionnels — `full_text_coverage` obligatoire dans les deux politiques, `chunk_ranges_disjoint` et `no_text_duplication` en `disjoint` uniquement, `declared_overlap_exact` et `no_undeclared_overlap` en `declared_overlap` uniquement — et les contrôles non applicables ne figurent pas dans le rapport (§8.6, §11.12, §11.13).
+- Contrainte respectée : aucun contrôle de `disjoint` n'est affaibli ; il reste strictement identique, y compris pour Structure-aware.
+- État : résolu dans 07A version 0.4 ; la validation formelle de 07A 0.4 reste requise avant implémentation.
 
-Tant que D1 et D2 ne sont pas arbitrées dans 07A, le statut de 07B reste `EN REVUE` et la section 15.1 continue de s'appliquer : l'implémentation ne peut pas démarrer.
+Les deux dépendances étant résolues, le statut de 07B reste `EN REVUE` jusqu'à la validation formelle de 07A version 0.4 et de la présente version 0.4. La section 15.1 continue de s'appliquer : l'implémentation ne peut pas démarrer avant cette validation.

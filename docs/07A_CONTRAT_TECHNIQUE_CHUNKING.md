@@ -5,12 +5,12 @@
 | Projet | RAG Universal |
 | Document de référence | `docs/07_CHUNKING_ET_EMBEDDINGS.md` |
 | Identifiant | 07A |
-| Version | 0.3 |
+| Version | 0.4 |
 | Statut | VALIDATED |
 | Périmètre | Phase 1 — Structure-aware Chunking exclusivement |
 | Module cible | `app/modules/chunking/` |
 
-> **État documentaire :** les sections 1 à 15 et les corrections transversales ont été approuvées au cours de la revue de conception. Cette version 0.3 intègre les précisions issues de la revue finale et a été formellement validée après revue transversale. Son statut est enregistré dans `docs/STATUS.md`.
+> **État documentaire :** les sections 1 à 15 et les corrections transversales ont été approuvées au cours de la revue de conception. La version 0.3 avait été formellement validée après revue transversale. Cette version 0.4 résout les deux dépendances contractuelles qui empêchaient l'intégration de Fixed-Size : la sélection explicite des stratégies par le `ChunkingManager` (D1, §11.3, §11.14, §14.7) et la prise en charge de `CoveragePolicy.DECLARED_OVERLAP` par le validateur commun (D2, §8.6, §11.12, §11.13). La modification de cette version 0.4 a fait l'objet d'une nouvelle validation après résolution des dépendances D1 et D2 ; son statut est désormais `VALIDATED`. Il est enregistré dans `docs/STATUS.md`.
 
 ---
 
@@ -451,7 +451,9 @@ La chaîne utilisée pour les empreintes doit être encodable strictement en UTF
 
 Il est obligatoire, doit être un entier strictement positif et ne possède aucune valeur par défaut cachée. La valeur est fournie explicitement par l'appelant et enregistrée dans le `ChunkSet`. La validation utilise une vérification stricte du type entier : les booléens sont rejetés, même si `bool` est une sous-classe de `int` en Python (`type(value) is int` ou contrôle équivalent).
 
-L'unité `unicode_code_points` est fixée par le contrat, pas choisie par l'appelant. Aucun paramètre `overlap` ou `overlap_characters` n'existe dans la configuration de Phase 1. L'absence de chevauchement est un invariant, pas une option.
+L'unité `unicode_code_points` est fixée par le contrat, pas choisie par l'appelant. Aucun paramètre `overlap` ou `overlap_characters` n'existe dans la configuration de Structure-aware. L'absence de chevauchement est un invariant de cette stratégie, pas une option.
+
+Les paramètres propres à une autre stratégie sont définis exclusivement par le contrat technique de cette stratégie. Leur présence éventuelle dans `ChunkingConfiguration` ne produit aucun effet pour Structure-aware et ils ne sont validés qu'après résolution de la stratégie concernée (§11.3).
 
 ### 7.3 Mesure d'un candidat
 
@@ -477,7 +479,7 @@ Aucun Recursive Chunking, Fixed-size Chunking, découpage, résumé, réécritur
 
 ### 7.6 Absence de chevauchement
 
-En Phase 1, les plages des chunks sont disjointes et forment une partition complète du texte. Aucun caractère n'est recopié d'un chunk au suivant.
+En Phase 1, donc pour Structure-aware, les plages des chunks sont disjointes et forment une partition complète du texte. Aucun caractère n'est recopié d'un chunk au suivant. C'est la politique `disjoint` définie à la section 8.6. Une politique `declared_overlap` relève exclusivement du contrat de la stratégie qui la déclare et n'affecte pas cet invariant.
 
 ### 7.7 Configuration conservée
 
@@ -576,10 +578,10 @@ Une ressource non textuelle explicitement associée peut être représentée par
 | `source_format` | `str \| None` | Oui | Format d'origine disponible. |
 | `document_provenance` | `Provenance` | Oui | Provenance générale. |
 | `resources` | `tuple[ResourceReference, ...]` | Oui | Ressources d'entrée. |
-| `strategy` | `str` | Oui | `structure_aware` en Phase 1. |
+| `strategy` | `str` | Oui | Nom de la stratégie effectivement exécutée. |
 | `strategy_version` | `str` | Oui | Version explicite de la stratégie. |
 | `configuration` | `ChunkingConfiguration` | Oui | Configuration exacte. |
-| `coverage_policy` | `CoveragePolicy` | Oui | `disjoint` en Phase 1. |
+| `coverage_policy` | `CoveragePolicy` | Oui | Politique déterminée par le manager (§11.3). |
 | `chunks` | `tuple[Chunk, ...]` | Oui | Chunks ordonnés. |
 | `diagnostics` | `tuple[ChunkingDiagnostic, ...]` | Oui | Diagnostics non bloquants du résultat valide. |
 | `validation_report` | `ChunkSetValidationReport` | Oui | Rapport final valide. |
@@ -591,10 +593,12 @@ Une ressource non textuelle explicitement associée peut être représentée par
 
 `CoveragePolicy` définit :
 
-- `disjoint` : plages disjointes, partition complète ;
-- `declared_overlap` : chevauchement expressément autorisé et défini par une spécification de stratégie distincte.
+- `disjoint` : plages disjointes formant une partition complète du texte normalisé ; aucun caractère n'est représenté dans deux chunks ;
+- `declared_overlap` : couverture complète sans trou, avec un chevauchement expressément déclaré et défini par la spécification de la stratégie qui l'utilise. Seules les intersections produites par la règle de progression déclarée par cette stratégie sont autorisées ; toute autre intersection est un chevauchement non déclaré.
 
-Structure-aware utilise exclusivement `disjoint`. Les futures stratégies ne peuvent utiliser `declared_overlap` qu'après spécification de ses règles exactes de couverture et de validation. La présence de cette valeur dans l'enum ne constitue pas une autorisation d'implémentation en Phase 1.
+La politique n'est jamais déduite du nombre de chunks produits ni d'une observation approximative de leurs intervalles. Elle est déterminée par le `ChunkingManager` à partir de la stratégie sélectionnée et de sa configuration validée, selon la correspondance définie à la section 11.3, puis inscrite dans `ChunkSetCandidate.coverage_policy`.
+
+Structure-aware utilise exclusivement `disjoint`. Une stratégie ne peut utiliser `declared_overlap` que si son propre contrat technique a été validé et y définit la règle exacte de progression, la valeur attendue de chaque intersection et les contrôles correspondants. L'usage de cette politique est donc limité aux stratégies dont le contrat est validé ; elle ne modifie pas l'invariant Structure-aware et ne vaut pas autorisation d'implémentation.
 
 ### 8.7 Identité et appartenance
 
@@ -786,10 +790,13 @@ Hiérarchie publique :
 - `ChunkingError` ;
 - `InvalidChunkingInputError` ;
 - `InvalidChunkingConfigurationError` ;
+- `UnknownChunkingStrategyError` ;
 - `DocumentStructureError` ;
 - `SegmentationIntegrityError` ;
 - `ChunkSetValidationError` ;
 - `ChunkingExecutionError`.
+
+`UnknownChunkingStrategyError` signale une stratégie demandée inconnue, non enregistrée ou indisponible (§11.3) ; elle ne déclenche aucun repli.
 
 Chaque `ChunkingError` expose `diagnostics: tuple[ChunkingDiagnostic, ...]`, vide si aucun diagnostic n'est disponible. Les exceptions spécialisées transmettent les diagnostics de la phase concernée. Une erreur inattendue encapsulée conserve sa cause d'origine. Elle n'est jamais transformée silencieusement en avertissement.
 
@@ -864,11 +871,41 @@ def chunk(
     document: DocumentRepresentation,
     *,
     configuration: ChunkingConfiguration,
+    strategy_name: str = "structure_aware",
 ) -> ChunkSet:
     ...
 ```
 
-Le manager reçoit une seule `DocumentRepresentation` et une configuration explicite. Il orchestre la validation initiale, la stratégie, les empreintes, la génération des identifiants, la construction du candidat, la validation finale et la finalisation du ChunkSet.
+Le manager reçoit une seule `DocumentRepresentation`, une configuration explicite et le nom de la stratégie à exécuter. Il orchestre la validation initiale, la résolution de la stratégie, l'exécution de celle-ci, les empreintes, la génération des identifiants, la détermination de la politique de couverture, la construction du candidat, la validation finale et la finalisation du ChunkSet.
+
+**Sélection de stratégie.** Le manager est responsable de la sélection et de la résolution de la stratégie à exécuter.
+
+- `structure_aware` reste la sélection par défaut, afin de préserver la compatibilité des appels existants.
+- Toute autre stratégie enregistrée et disponible, notamment `fixed_size`, peut être demandée explicitement.
+- Le manager possède le mécanisme de résolution des stratégies disponibles : il tient la liste des stratégies enregistrées, résout le nom demandé et vérifie qu'il correspond à une stratégie effectivement disponible.
+- Une stratégie inconnue, non enregistrée ou indisponible provoque une erreur explicite `UnknownChunkingStrategyError` (§10.8). Aucun fallback silencieux n'est autorisé : le manager n'exécute jamais une autre stratégie que celle demandée.
+- La sélection de stratégie est indépendante de `ChunkingConfiguration`. Aucun paramètre de configuration ne désigne ni n'implique une stratégie.
+- Aucune stratégie n'est déduite automatiquement du contenu, de la structure ou des métadonnées documentaires.
+- Le protocole commun `ChunkingStrategy.segment(document, configuration)` reste strictement inchangé (§11.10) ; la sélection n'ajoute aucun paramètre à ce protocole.
+
+**Ordre d'exécution.** L'ordre est normatif :
+
+1. validation commune du document et de la configuration commune par `InputValidator` (§11.4) ; elle reste obligatoire pour toute stratégie ;
+2. résolution de la stratégie demandée ; une stratégie inconnue, non enregistrée ou indisponible échoue à cette étape ;
+3. validation des paramètres spécifiques à la stratégie résolue, selon le contrat de cette stratégie ;
+4. exécution de `segment()`, empreintes, finalisation, validation finale et construction du ChunkSet.
+
+La stratégie est donc toujours résolue avant la validation des paramètres qui lui sont spécifiques. Les paramètres propres à une stratégie non sélectionnée ne sont ni validés ni interprétés.
+
+**Politique de couverture.** Le manager la détermine lui-même à partir de la stratégie résolue et de sa configuration validée :
+
+| Stratégie | Configuration | Politique |
+|---|---|---|
+| `structure_aware` | Toutes configurations compatibles | `DISJOINT` |
+| `fixed_size` | `overlap_characters == 0` | `DISJOINT` |
+| `fixed_size` | `overlap_characters > 0` | `DECLARED_OVERLAP` |
+
+Cette décision ne dépend jamais du nombre de chunks produits ni d'une observation approximative de leurs intervalles. La stratégie ne transmet pas cette politique dans son résultat : le manager renseigne `ChunkSetCandidate.coverage_policy` (§11.17), puis le `ChunkSet` final la conserve.
 
 Le manager ne contient pas les algorithmes de hiérarchie, d'unités, de frontières ou d'assemblage.
 
@@ -990,7 +1027,53 @@ def validate(
     ...
 ```
 
-Vérifie modèles, identifiants, appartenance, ordinals, positions, contenus, `content_spans`, références, contexte, ressources, empreintes, configuration, politique `disjoint`, couverture, duplication, chevauchement et frontières. Ne corrige jamais le candidat.
+Vérifie modèles, identifiants, appartenance, ordinals, positions, contenus, `content_spans`, références, contexte, ressources, empreintes, configuration, couverture, duplication, chevauchement et frontières. Ne corrige jamais le candidat.
+
+Les contrôles de couverture, de duplication et de chevauchement dépendent de `candidate.coverage_policy` :
+
+| Contrôle | `DISJOINT` | `DECLARED_OVERLAP` |
+|---|---|---|
+| Couverture complète (`full_text_coverage`) | Obligatoire | Obligatoire |
+| Intervalles disjoints (`chunk_ranges_disjoint`) | Obligatoire | Non applicable |
+| Absence de duplication (`no_text_duplication`) | Obligatoire | Non applicable |
+| `declared_overlap_exact` | Non applicable | Obligatoire |
+| `no_undeclared_overlap` | Non applicable | Obligatoire |
+| Taille maximale (`chunk_size_limit_respected`) | Obligatoire | Obligatoire |
+| Intégrité du contenu (`chunk_content_matches_source`) | Obligatoire | Obligatoire |
+| Intégrité des spans (`content_spans_partition_chunk`) | Obligatoire | Obligatoire |
+| Références documentaires (`represented_references_valid`, `context_references_valid`) | Obligatoire | Obligatoire |
+| Empreintes (`input_sha256_valid`, `representation_sha256_valid`) | Obligatoire | Obligatoire |
+| Frontières structurelles (`structural_boundaries_respected`) | Selon la stratégie | Selon la stratégie |
+
+**Applicabilité du contrôle des frontières structurelles.** Le contrôle `structural_boundaries_respected` dépend de la stratégie sélectionnée, et non de la seule `CoveragePolicy`. Il est obligatoire pour `structure_aware`. Il est non applicable pour `fixed_size`, y compris lorsque `overlap_characters == 0` et que la politique est `DISJOINT`. Pour toute autre stratégie, son applicabilité est définie par son contrat validé.
+
+Les contrôles de `DISJOINT` restent strictement identiques à leur définition actuelle : ni leur signification, ni leur portée, ni leur résultat pour Structure-aware ne sont modifiés.
+
+**Contrôle `declared_overlap_exact`.** Pour chaque paire de chunks consécutifs `(i, i+1)` :
+
+`end_i - start_(i+1) == overlap_characters`
+
+La valeur `overlap_characters` provient de la configuration validée de la stratégie sélectionnée. Le contrôle est satisfait par vacuité lorsqu'un seul chunk est produit.
+
+**Contrôle `no_undeclared_overlap`.** Pour toute paire de chunks d'indices `i < j`, l'intersection mesurée sur les positions documentaires est :
+
+```text
+intersection(i, j) = max(0, end_i - start_j)
+```
+
+La valeur attendue est :
+
+```text
+max(
+    0,
+    (j - i) * overlap_characters
+    - sum(end_t - start_t for t in range(i + 1, j))
+)
+```
+
+La somme porte sur les chunks intermédiaires d'indices `t` tels que `i < t < j`. Les intersections non consécutives conformes à cette formule sont autorisées ; aucune intersection non conforme n'est acceptée. Le contrôle porte exclusivement sur les positions documentaires, jamais sur la comparaison des chaînes de contenu : deux occurrences textuelles identiques situées à des positions disjointes ne constituent pas un chevauchement.
+
+Aucun `ChunkSet` public ne peut être produit si un contrôle obligatoire de la politique applicable échoue.
 
 ### 11.13 `ChunkSetValidationReport`
 
@@ -1000,25 +1083,43 @@ Le rapport immuable contient exactement les champs suivants :
 |---|---|---|
 | `valid` | `bool` | Résultat global. |
 | `checked_chunk_count` | `int` | Nombre de chunks contrôlés. |
-| `checked_character_count` | `int` | Nombre de caractères couverts selon la politique. |
+| `checked_character_count` | `int` | Nombre de positions documentaires distinctes couvertes par les chunks. |
 | `passed_checks` | `tuple[str, ...]` | Contrôles réussis. |
 | `failed_checks` | `tuple[str, ...]` | Contrôles échoués. |
 | `diagnostic_codes` | `tuple[str, ...]` | Codes de diagnostics associés. |
 
-En politique `disjoint`, `checked_character_count` doit correspondre au nombre de caractères du texte intégral couvert. `valid` est faux si un contrôle bloquant échoue ou si `failed_checks` contient un échec bloquant. En cas de validité, `failed_checks` est vide ; les avertissements sont uniquement référencés dans `diagnostic_codes`. Un ChunkSet final exige `valid is True`.
+`checked_character_count` représente le nombre de positions documentaires distinctes couvertes, et non la somme des longueurs des chunks. Lorsque la couverture est complète, cette valeur correspond à `len(document.text)`, en politique `disjoint` comme en politique `declared_overlap`, y compris en présence de chevauchement.
 
-Les identifiants de contrôles obligatoires et stables sont : `chunk_ids_typed`, `chunk_ids_unique`, `chunk_ownership_valid`, `ordinals_contiguous`, `document_order_valid`, `chunk_bounds_valid`, `chunk_content_matches_source`, `chunk_size_limit_respected`, `content_spans_partition_chunk`, `represented_references_valid`, `context_references_valid`, `chunk_ranges_disjoint`, `full_text_coverage`, `no_text_duplication`, `structural_boundaries_respected`, `input_sha256_valid`, `representation_sha256_valid`, `strategy_configuration_consistent`, `diagnostics_consistent`. `document_order_valid` vérifie l'ordre documentaire des chunks et la correspondance entre leur position dans le tuple et leur ordinal ; son échec produit `DOCUMENT_ORDER_VIOLATION`, conformément à la section 10.7. Les mêmes identifiants sont utilisés dans `passed_checks` et `failed_checks` ; un contrôle ne peut apparaître que dans l'une des deux collections.
+`valid` est faux si un contrôle bloquant échoue ou si `failed_checks` contient un échec bloquant. En cas de validité, `failed_checks` est vide ; les avertissements sont uniquement référencés dans `diagnostic_codes`. Un ChunkSet final exige `valid is True`.
+
+Les contrôles non applicables à la politique du candidat ne sont ni exécutés ni déclarés : le rapport ne contient que les contrôles effectivement applicables. Un contrôle non applicable n'apparaît donc ni comme réussi ni comme échoué.
+
+Les identifiants de contrôles obligatoires et stables communs à toutes les politiques sont : `chunk_ids_typed`, `chunk_ids_unique`, `chunk_ownership_valid`, `ordinals_contiguous`, `document_order_valid`, `chunk_bounds_valid`, `chunk_content_matches_source`, `chunk_size_limit_respected`, `content_spans_partition_chunk`, `represented_references_valid`, `context_references_valid`, `full_text_coverage`, `input_sha256_valid`, `representation_sha256_valid`, `strategy_configuration_consistent`, `diagnostics_consistent`.
+
+Le contrôle `structural_boundaries_respected` est conditionnel à la stratégie et ne fait pas partie des contrôles communs. Il est obligatoire pour `structure_aware` et non applicable pour `fixed_size`, y compris lorsque `overlap_characters == 0` et que la politique est `DISJOINT`. Pour toute autre stratégie, il est applicable uniquement si son contrat validé l'exige. Lorsqu'il est non applicable, il est omis de `passed_checks` et de `failed_checks`.
+
+Les contrôles propres à la politique sont :
+
+- `disjoint` : `chunk_ranges_disjoint`, `no_text_duplication` ;
+- `declared_overlap` : `declared_overlap_exact`, `no_undeclared_overlap`.
+
+`document_order_valid` vérifie l'ordre documentaire des chunks et la correspondance entre leur position dans le tuple et leur ordinal ; son échec produit `DOCUMENT_ORDER_VIOLATION`, conformément à la section 10.7. Les mêmes identifiants sont utilisés dans `passed_checks` et `failed_checks` ; un contrôle ne peut apparaître que dans l'une des deux collections.
 
 ### 11.14 Flux d'exécution et finalisation
 
 ```text
-DocumentRepresentation + configuration
+DocumentRepresentation + configuration + strategy_name
         ↓
 ChunkingManager
         ↓
-InputValidator
+InputValidator : validation commune (document + configuration commune)
         ↓
-StructureAwareStrategy
+Résolution de la stratégie demandée
+        ├─ inconnue / non enregistrée / indisponible → UnknownChunkingStrategyError
+        ↓
+Validation des paramètres spécifiques à la stratégie résolue
+        ↓
+Stratégie sélectionnée (structure_aware par défaut)
         ├─ HierarchyBuilder
         ├─ StructuralUnitBuilder
         ├─ BoundaryDetector
@@ -1028,6 +1129,8 @@ FingerprintBuilder
         ↓
 Manager : UUID ChunkSet + UUID chunks + ordinals
         ↓
+Manager : détermination de coverage_policy (stratégie + configuration)
+        ↓
 Chunk + ChunkSetCandidate
         ↓
 ChunkSetValidator → ChunkSetValidationReport
@@ -1035,7 +1138,7 @@ ChunkSetValidator → ChunkSetValidationReport
         └─ valid → ChunkSet immuable final
 ```
 
-Le parcours est séquentiel. Aucun composant ne contourne une étape précédente.
+Le parcours est séquentiel. La stratégie est résolue avant la validation de ses paramètres spécifiques ; la validation commune du document reste obligatoire quelle que soit la stratégie. Les composants affichés sous la stratégie sont ceux de `structure_aware` ; une autre stratégie exécute ses propres composants sans modifier l'orchestration commune. Aucun composant ne contourne une étape précédente.
 
 ### 11.15 Dépendances
 
@@ -1341,7 +1444,7 @@ Une future spécification définira comment subdiviser les unités qui l'exigent
 
 ### 14.5 Fixed-size Chunking
 
-Une future spécification définira unité de mesure, taille cible, coupures, frontières prioritaires et éventuel chevauchement. Tout overlap serait explicite, représenté par `declared_overlap` et validé selon cette spécification. Aucun overlap n'est autorisé pour Structure-aware.
+Une future spécification définira unité de mesure, taille cible, coupures, frontières prioritaires et éventuel chevauchement. Tout overlap est explicite, représenté par `declared_overlap` et validé selon cette spécification. Aucun overlap n'est autorisé pour Structure-aware. Cette spécification est portée par `docs/07B_CONTRAT_TECHNIQUE_CHUNKING.md` ; l'usage de `declared_overlap` y est soumis à la validation de la politique définie à la section 11.12.
 
 ### 14.6 Semantic Chunking
 
@@ -1349,7 +1452,11 @@ Une future spécification définira les signaux sémantiques, la méthode de fro
 
 ### 14.7 Sélection et absence de fallback
 
-En Phase 1, seule `structure_aware` est disponible. Une stratégie inconnue ou indisponible déclenche une erreur explicite ; aucun fallback silencieux ne s'applique.
+Le `ChunkingManager` est responsable de la sélection et de la résolution de la stratégie à exécuter (§11.3). `structure_aware` reste la sélection par défaut ; toute autre stratégie enregistrée et disponible, notamment `fixed_size`, peut être demandée explicitement.
+
+Une stratégie inconnue, non enregistrée ou indisponible déclenche une erreur explicite `UnknownChunkingStrategyError` ; aucun fallback silencieux ne s'applique. La stratégie exécutée est toujours celle qui a été demandée.
+
+La sélection est indépendante de `ChunkingConfiguration`, et aucune stratégie n'est déduite automatiquement du contenu ou des métadonnées documentaires. Seule `structure_aware` est implémentée en Phase 1 : une stratégie décrite par un contrat validé mais non enregistrée ou non implémentée reste indisponible et sa demande échoue explicitement.
 
 ### 14.8 Compatibilité et spécifications séparées
 
@@ -1372,7 +1479,7 @@ L'arborescence cible est celle de la section 11. Les fichiers ou tests suppléme
 
 ### 15.2 Stratégie et interface uniques
 
-La seule stratégie implémentée est `structure_aware`, appelée via `ChunkingManager.chunk(document, configuration=...)`. L'entrée est une `DocumentRepresentation` obtenue par l'appelant à partir de `PreparationResult.normalized_document`. Aucun `PreparationResult` complet, chemin ou fichier n'est transmis.
+La seule stratégie implémentée est `structure_aware`, appelée via `ChunkingManager.chunk(document, configuration=..., strategy_name="structure_aware")` ; `strategy_name` est le mécanisme de sélection défini à la section 11.3. L'entrée est une `DocumentRepresentation` obtenue par l'appelant à partir de `PreparationResult.normalized_document`. Aucun `PreparationResult` complet, chemin ou fichier n'est transmis.
 
 ### 15.3 Interdictions de modification
 

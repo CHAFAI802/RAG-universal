@@ -171,9 +171,21 @@ class TestChunkingConfiguration:
         with pytest.raises(dataclasses.FrozenInstanceError):
             configuration.max_characters = 6  # type: ignore[misc]
 
-    def test_no_overlap_parameter_exists(self):
+    def test_only_contract_parameters_exist(self):
+        # 07A/07B v0.4 (§4.2 et §11.2) remplacent l'invariant v0.3 : le modèle
+        # commun porte `max_characters` et les trois paramètres Fixed-Size,
+        # facultatifs et sans effet pour Structure-aware.
         fields = {field.name for field in dataclasses.fields(ChunkingConfiguration)}
-        assert fields == {"max_characters"}
+        assert fields == {
+            "max_characters",
+            "overlap_characters",
+            "boundary_preference",
+            "boundary_search_window",
+        }
+        configuration = ChunkingConfiguration(max_characters=10)
+        assert configuration.overlap_characters is None
+        assert configuration.boundary_preference is None
+        assert configuration.boundary_search_window is None
 
 
 class TestChunkingDiagnostic:
