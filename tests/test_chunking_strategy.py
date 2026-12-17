@@ -171,16 +171,17 @@ class TestStrategyContract:
 
 class TestArchitecture:
     def test_only_implemented_strategies_exist(self):
-        # 07B §15.4 exige `FixedSizeStrategy` ; Seules Fixed-Size et
-        # Structure-aware sont implémentées (07A §14.7).
+        # 07B §15.4 exige `FixedSizeStrategy`, 07C §15.5 exige
+        # `RecursiveStrategy` ; Semantic et Agentic ne sont pas implémentées.
         import app.modules.chunking.strategies as strategies
 
         assert strategies.__all__ == [
             "ChunkingStrategy",
             "FixedSizeStrategy",
+            "RecursiveStrategy",
             "StructureAwareStrategy",
         ]
-        assert not hasattr(strategies, "RecursiveStrategy")
+        assert hasattr(strategies, "RecursiveStrategy")
         assert not hasattr(strategies, "SemanticStrategy")
         assert not hasattr(strategies, "AgenticStrategy")
 

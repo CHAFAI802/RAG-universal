@@ -584,9 +584,10 @@ class ChunkSetValidator:
 
         text = document.text
 
-        if candidate.strategy == "fixed_size":
-            # Fixed-Size ne connaît aucune unité indivisible : la limite est
-            # une contrainte absolue pour chaque chunk (07B §3.2, §10.4).
+        if candidate.strategy in {"fixed_size", "recursive"}:
+            # Fixed-Size et Recursive ne connaissent aucune unité indivisible :
+            # la limite est une contrainte absolue pour chaque chunk
+            # (07B §3.2, §10.4 ; 07C §3.2, §8.5).
             return all(
                 len(text[chunk.start : chunk.end]) <= limit for chunk in chunks
             )
@@ -792,6 +793,9 @@ class ChunkSetValidator:
             return False
 
         if candidate.strategy == "structure_aware":
+            return candidate.coverage_policy is CoveragePolicy.DISJOINT
+
+        if candidate.strategy == "recursive":
             return candidate.coverage_policy is CoveragePolicy.DISJOINT
 
         if candidate.strategy == "fixed_size":

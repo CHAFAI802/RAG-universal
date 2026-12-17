@@ -144,7 +144,7 @@ class TestSelection:
         )
         assert chunk_set.strategy == "structure_aware"
 
-    @pytest.mark.parametrize("name", ["recursive", "semantic", "", "FIXED_SIZE"])
+    @pytest.mark.parametrize("name", ["semantic", "agentic", "", "FIXED_SIZE"])
     def test_unknown_strategy_is_rejected_without_fallback(self, name):
         with pytest.raises(UnknownChunkingStrategyError):
             ChunkingManager().chunk(

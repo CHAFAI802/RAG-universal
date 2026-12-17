@@ -285,7 +285,7 @@ class TestCorruptedCandidates:
         assert "representation_sha256_valid" in report.failed_checks
 
     def test_configuration_metadata_mismatch(self):
-        candidate = replace(valid_candidate(), strategy="recursive")
+        candidate = replace(valid_candidate(), strategy="semantic")
         report = validate(candidate)
         assert "strategy_configuration_consistent" in report.failed_checks
 

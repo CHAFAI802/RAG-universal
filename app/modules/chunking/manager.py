@@ -40,6 +40,7 @@ from app.modules.chunking.models.diagnostics import (
 )
 from app.modules.chunking.strategies.base import ChunkingStrategy
 from app.modules.chunking.strategies.fixed_size import FixedSizeStrategy
+from app.modules.chunking.strategies.recursive import RecursiveStrategy
 from app.modules.chunking.strategies.structure_aware import (
     StructureAwareStrategy,
 )
@@ -51,6 +52,7 @@ from app.modules.preparation.document_model import DocumentRepresentation
 
 SCHEMA_VERSION = "1.0.0"
 STRUCTURE_AWARE_STRATEGY_NAME = "structure_aware"
+RECURSIVE_STRATEGY_NAME = "recursive"
 
 
 class ChunkingManager:
@@ -73,6 +75,7 @@ class ChunkingManager:
         self._strategies: dict[str, ChunkingStrategy] = {
             STRUCTURE_AWARE_STRATEGY_NAME: self.strategy,
             FIXED_SIZE_STRATEGY_NAME: FixedSizeStrategy(),
+            RECURSIVE_STRATEGY_NAME: RecursiveStrategy(),
         }
         self.input_validator = (
             input_validator if input_validator is not None else InputValidator()
@@ -201,6 +204,8 @@ class ChunkingManager:
         de leurs intervalles.
         """
 
+        if strategy_name == RECURSIVE_STRATEGY_NAME:
+            return CoveragePolicy.DISJOINT
         if strategy_name == FIXED_SIZE_STRATEGY_NAME:
             overlap = configuration.overlap_characters
             if type(overlap) is not int or overlap < 0:

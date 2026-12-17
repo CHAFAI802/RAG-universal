@@ -6,6 +6,7 @@
 |---|---:|---|
 | `docs/07A_CONTRAT_TECHNIQUE_CHUNKING.md` | 0.4 | VALIDATED |
 | `docs/07B_CONTRAT_TECHNIQUE_CHUNKING.md` | 0.4 | VALIDATED |
+| `docs/07C_CONTRAT_TECHNIQUE_RECURSIVE_CHUNKING.md` | 0.1 | VALIDATED (en-tête) — §16.5 contradictoire, non modifié |
 
 Les deux contrats constituent les références normatives de l'implémentation.
 
@@ -25,7 +26,7 @@ Les deux contrats constituent les références normatives de l'implémentation.
 |---|---|---|
 | Structure-aware | AUDITÉ — opérationnel | `StructureAwareStrategy` 1.0.0 coordonne `HierarchyBuilder`, `StructuralUnitBuilder`, `BoundaryDetector`, `ChunkAssembler`. 357 tests Chunking réussis avant intervention (`pytest -q tests/test_chunking_*.py` → `357 passed`, code de sortie 0). |
 | Fixed-Size | TERMINÉ — conforme | Implémentation héritée vérifiée ; tests dédiés, non-régression Chunking et suite complète réussis ; diff relu et suivi clôturé. |
-| Recursive | À PLANIFIER | Ne pas anticiper son implémentation dans la tâche Fixed-Size. |
+| Recursive | TERMINÉ — conforme | `RecursiveStrategy` 1.0.0 (paragraphes, lignes, phrases, mots, caractères) avec assemblage glouton, politique `DISJOINT` et diagnostic `RECURSIVE_CHARACTER_FALLBACK_USED`. Voir §10. |
 | Semantic | À PLANIFIER | Ne pas anticiper son implémentation dans la tâche Fixed-Size. |
 | Agentic | À ÉVALUER | Périmètre et pertinence à arbitrer avant décision d'implémentation. |
 | ChunkingManager définitif | REPORTÉ | Conception après implémentation et évaluation des stratégies. |
@@ -157,6 +158,7 @@ Aucune tâche ne doit être déclarée terminée sur la seule base d'une intenti
 | 2026-12-11 | Buffy | FIX-00 à FIX-05 (audit en lecture seule) | Contrats lus ; `pytest -q tests/test_chunking_*.py` → 357 passed (code 0) ; écarts E1–E7 et périmètre P1–P7 consignés en §4bis | Aucun | Passer FIX-06 à EN COURS |
 | 2026-12-11 | Reprise | Vérification de l'état réel ; validation de FIX-06 à FIX-12 ; correction de sérialisation de `boundary_preference` chaîne | `PYTHONPATH=. .venv/bin/pytest -q tests/test_chunking_fixed_size_*.py` → 184 passed ; `... tests/test_chunking_*.py` → 541 passed ; `... .venv/bin/pytest -q` → 920 passed, 11 skipped ; `git diff --check` sans erreur | Aucun blocage d'implémentation ; cas de segment blanc rejeté conformément au validateur commun | Terminer revue du diff (FIX-13), puis rapport final (FIX-14) |
 | 2026-12-11 | Reprise | FIX-13 et FIX-14 : revue finale, compilation et rapport de conformité | `PYTHONPATH=. .venv/bin/python -m compileall -q app/modules/chunking` → code 0 ; revue du diff terminée ; aucun changement de Preparation/Ingestion ni stratégie future | Aucun | Clôture ; aucune opération Git |
+| 2026-12-15 | Buffy | REC-01 à REC-10 : audit, implémentation et validation de Recursive | `pytest -q tests/test_chunking_recursive_*.py` → 80 passed (code 0) ; `pytest -q tests/test_chunking_*.py` → 621 passed (code 0) ; `pytest -q` → 1000 passed, 11 skipped (code 0) ; `compileall -q app/modules/chunking` → code 0 ; `git diff --check` → code 0. Détail §10. | Aucun blocage ; statut documentaire contradictoire de 07C signalé et non modifié | Clôture ; aucune opération Git |
 
 Ajouter une ligne à chaque transfert ou étape significative.
 
@@ -189,3 +191,124 @@ Après clôture de Fixed-Size :
 6. Tester l'intégration commune et les interactions entre stratégies.
 
 Aucune étape ultérieure ne doit être considérée comme terminée sans preuves vérifiables.
+## 10. Suivi de la stratégie Recursive
+
+### A. Identification
+
+| Élément | Valeur |
+|---|---|
+| Stratégie | `recursive` — `RecursiveStrategy` version `1.0.0` |
+| Contrat spécifique | `docs/07C_CONTRAT_TECHNIQUE_RECURSIVE_CHUNKING.md` |
+| Contrat commun | `docs/07A_CONTRAT_TECHNIQUE_CHUNKING.md` v0.4 |
+| Module cible | `app/modules/chunking/` |
+| Branche / Git | `main` ; aucun commit ni push effectué ; contrat 07C non modifié |
+| Mission | Implémenter Recursive exclusivement selon 07C et 07A, avec adaptation commune additive autorisée |
+
+Observation documentaire : l'en-tête de 07C indique `Statut VALIDATED` alors que
+§16.5 indique encore `DRAFT — EN REVUE`. Le contrat n'a pas été modifié ;
+l'audit et l'implémentation ont été validés explicitement par l'utilisateur le
+2026-12-15.
+
+### B. Progression
+
+| ID | Tâche | Statut | Preuve |
+|---|---|---|---|
+| REC-01 | Audit en lecture seule de l'existant, des contrats et des tests | COMPLETED | Audit présenté et validé par l'utilisateur ; baseline avant modification : `PYTHONPATH=. .venv/bin/pytest -q tests/test_chunking_*.py` → `541 passed in 2.85s`, code 0 (2026-12-15). |
+| REC-02 | Conception technique (hiérarchie, attribution des séparateurs, fragments, assemblage) | COMPLETED | Décisions D-R01 à D-R08 ci-dessous. |
+| REC-03 | Implémenter les séparateurs hiérarchiques | COMPLETED | `strategies/recursive/separators.py` ; tests `test_chunking_recursive_separators.py`. |
+| REC-04 | Implémenter la traçabilité fiable des candidats | COMPLETED | `strategies/recursive/traceability.py` ; spans et références testés (contrat et intégration). |
+| REC-05 | Implémenter subdivision récursive, assemblage glouton et diagnostic | COMPLETED | `strategies/recursive/strategy.py` ; tests `test_chunking_recursive_assembly.py` et contrat. |
+| REC-06 | Intégrer de façon additive au manager, validateur et exports ; adapter les tests existants devenus obsolètes | COMPLETED | `manager.py`, `validation/chunk_set_validator.py`, `strategies/__init__.py`, `tests/test_chunking_strategy.py`, `tests/test_chunking_fixed_size_integration.py`, `tests/test_chunking_validator.py`. |
+| REC-07 | Ajouter les tests dédiés Recursive | COMPLETED | `PYTHONPATH=. .venv/bin/pytest -q tests/test_chunking_recursive_*.py` → `80 passed in 0.19s`, code 0 (2026-12-15). |
+| REC-08 | Vérifier la non-régression Chunking (Structure-aware, Fixed-Size, commun) | COMPLETED | `PYTHONPATH=. .venv/bin/pytest -q tests/test_chunking_*.py` → `621 passed in 2.69s`, code 0 (2026-12-15). |
+| REC-09 | Exécuter la suite complète, la compilation et le contrôle du diff | COMPLETED | `PYTHONPATH=. .venv/bin/pytest -q` → `1000 passed, 11 skipped in 22.07s`, code 0 ; `PYTHONPATH=. .venv/bin/python -m compileall -q app/modules/chunking` → code 0 ; `git diff --check` → code 0 (2026-12-15). |
+| REC-10 | Mettre à jour le suivi et produire le rapport de conformité | COMPLETED | Cette section et le rapport final de session. |
+
+### C. Fichiers
+
+Créés :
+
+- `app/modules/chunking/strategies/recursive/__init__.py`
+- `app/modules/chunking/strategies/recursive/separators.py`
+- `app/modules/chunking/strategies/recursive/traceability.py`
+- `app/modules/chunking/strategies/recursive/strategy.py`
+- `tests/test_chunking_recursive_contract.py`
+- `tests/test_chunking_recursive_separators.py`
+- `tests/test_chunking_recursive_assembly.py`
+- `tests/test_chunking_recursive_integration.py`
+
+Modifiés de façon additive :
+
+- `app/modules/chunking/manager.py` : enregistrement de `RecursiveStrategy` sous `recursive` et politique `DISJOINT` explicite.
+- `app/modules/chunking/validation/chunk_set_validator.py` : limite absolue pour `recursive` et cohérence configuration `recursive` + `DISJOINT`.
+- `app/modules/chunking/strategies/__init__.py` : export `RecursiveStrategy`.
+- `tests/test_chunking_strategy.py` : assertion d'architecture mise à jour pour Recursive.
+- `tests/test_chunking_fixed_size_integration.py` : `recursive` retiré des noms de stratégies inconnues (désormais enregistrée) ; remplacé par `semantic` / `agentic`.
+- `tests/test_chunking_validator.py` : stratégie inconnue de test remplacée par `semantic` (l'ancienne valeur `recursive` est désormais cohérente).
+- `docs/CHUNKING_IMPLEMENTATION_TRACKING.md` : ce suivi.
+
+Aucun fichier de `app/modules/preparation/`, `extraction/`, `ingestion/`,
+`auth/`, `identity/`, `users/`, `app/api/`, `migrations/`, aucun contrat 07A,
+07B, 07C, ni aucune dépendance n'a été modifié.
+
+### D. Décisions techniques
+
+| ID | Décision | Justification |
+|---|---|---|
+| D-R01 | Traçabilité dans un module propre `strategies/recursive/traceability.py`, sans importer `fixed_size`. | 07C §12.4 et §14.3 interdisent l'appel implicite aux internes Fixed-Size ; seule la mécanique commune des modèles est réutilisée. |
+| D-R02 | Séparateurs blancs limités à la liste fermée `' ', \t, \n, \r, \f, \v` ; jamais `str.isspace()`. | 07C §5.6. |
+| D-R03 | Sauts de ligne reconnus `\n`, `\r`, `\r\n` (CRLF = un saut) ; une suite de séparateurs de paragraphe est attribuée intégralement au fragment précédent. | 07C §5.3–5.4, §6.5, décision O02. |
+| D-R04 | Ponctuation terminale `. ? !` en groupes indivisibles (`...`, `?!`, `!!`) conservée dans le fragment précédent ; les blancs suivants ouvrent le fragment suivant. | 07C §5.5 et §6.5 ; texte source intégralement conservé. |
+| D-R05 | Abréviations reconnues via liste fermée insensible à la casse, uniquement en limite de mot ; point décimal entre chiffres exclu. | 07C §5.5, décision P02. |
+| D-R06 | Les frontières qui isoleraient un fragment uniquement blanc en tête d'unité ou après des séparateurs en tête sont ignorées ; les niveaux inférieurs sont alors sollicités. | Évite des fragments/chunks blancs structurellement invalides au sens 07A §8.2, sans supprimer ni déplacer aucun caractère. |
+| D-R07 | Subdivision récursive niveau par niveau, arrêt dès qu'une unité tient dans `max_characters` ; au niveau caractères, tranches successives de taille au plus `max_characters` et diagnostic `RECURSIVE_CHARACTER_FALLBACK_USED` unique (INFO, phase `boundary_detection`) positionné sur la première unité repliée. | 07C §6.2–6.6, §10.2. |
+| D-R08 | Assemblage glouton strict : ajout des fragments successifs tant que la longueur cumulée `<= max_characters` ; finalisation uniquement avant un fragment qui provoquerait un dépassement, sans retour arrière ni fusion non successive. | 07C §7.2–7.5, décision O03. |
+| D-R09 | `content_spans` composés uniquement de `document_element` fiables (bornes entières valides et contenu exact) et de `residual` ; aucune recherche approximative d'élément. | 07C §9.2–9.3, 07A §8.3. |
+| D-R10 | Aucune validation de configuration spécifique Recursive : `max_characters` relève du modèle commun et du `InputValidator` ; les paramètres Fixed-Size sont ignorés. | 07C §4.4, §10.3, §13.1. |
+| D-R11 | Intégration commune purement additive dans le manager et le validateur ; aucun algorithme Recursive déplacé dans le Manager. | 07C §11.5–11.6, §15.2. |
+
+### E. Tests et vérifications
+
+| Date | Commande exacte | Résultat | Code de sortie |
+|---|---|---|---|
+| 2026-12-15 | `PYTHONPATH=. .venv/bin/pytest -q tests/test_chunking_*.py` (baseline avant modification) | `541 passed in 2.85s` | 0 |
+| 2026-12-15 | `PYTHONPATH=. .venv/bin/pytest -q tests/test_chunking_recursive_*.py` | `80 passed in 0.19s` | 0 |
+| 2026-12-15 | `PYTHONPATH=. .venv/bin/pytest -q tests/test_chunking_*.py` | `621 passed in 2.69s` | 0 |
+| 2026-12-15 | `PYTHONPATH=. .venv/bin/pytest -q` | `1000 passed, 11 skipped in 22.07s` | 0 |
+| 2026-12-15 | `PYTHONPATH=. .venv/bin/python -m compileall -q app/modules/chunking` | aucune erreur | 0 |
+| 2026-12-15 | `git diff --check` | aucune erreur | 0 |
+
+Les 11 tests ignorés de la suite complète sont préexistants et sans rapport
+avec Recursive. Aucun avertissement significatif n'a été produit.
+
+### F. Blocages et points d'attention
+
+- Aucun blocage d'implémentation.
+- Contradiction documentaire interne à 07C (`Statut VALIDATED` en en-tête,
+  `DRAFT — EN REVUE` en §16.5) signalée, non corrigée conformément à
+  l'interdiction de modifier les contrats.
+- Comme pour Fixed-Size, un texte composé uniquement de blancs ou une plage
+  blanche autonome produirait un chunk blanc refusé par le contrôle commun
+  `chunk_bounds_valid` (`ChunkSetValidationError`), sans réparation silencieuse.
+  L'entrée vide ou exclusivement blanche est en outre rejetée en amont par
+  `InputValidator` (`INPUT_EMPTY_TEXT`) via le manager.
+- Aucun commit ni push effectué ; aucune opération Git d'indexation.
+
+### G. Prochaine action
+
+Recursive est clôturé conformément aux contrats 07A/07C. Ne pas réimplémenter
+Recursive. Prochaine étape de feuille de route : évaluer Semantic et Agentic
+selon leurs contrats respectifs, puis le mécanisme de sélection transversal,
+sans modifier les stratégies existantes.
+
+### H. Instructions de reprise
+
+1. Lire ce fichier et les contrats 07A/07C avant toute action.
+2. Vérifier `git status`, la branche et les fichiers présents ; ne pas écraser
+   les changements non commités.
+3. Vérifier l'état réel des fichiers `strategies/recursive/*`, des adaptations
+   additives et des suites `tests/test_chunking_recursive_*.py`.
+4. Relancer au minimum `PYTHONPATH=. .venv/bin/pytest -q tests/test_chunking_recursive_*.py`
+   puis `PYTHONPATH=. .venv/bin/pytest -q tests/test_chunking_*.py`.
+5. Ne pas refaire REC-01 à REC-10 ; toute évolution ultérieure doit préserver
+   l'isolation de Fixed-Size et Structure-aware et mettre à jour les preuves.
